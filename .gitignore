@@ -1,0 +1,41 @@
+# Local workspace planning & agent rules (never commit)
+AGENTS.md
+PLAN.md
+
+# Environment & secrets
+.env
+.env.*
+!.env.example
+*.pem
+*.key
+
+# Java & Maven
+target/
+!.mvn/wrapper/maven-wrapper.jar
+*.class
+*.log
+hs_err_pid*
+replay_pid*
+
+# Node & Frontend / Miniapp
+web/node_modules/
+web/dist/
+web/.vite/
+miniapp/node_modules/
+miniapp/dist/
+*.tsbuildinfo
+*.local
+
+# Docker & local data volumes
+data/
+volumes/
+outputs/
+models/*.onnx
+models/*.bin
+
+# IDE & OS
+.idea/
+*.iml
+.vscode/
+.DS_Store
+Thumbs.db

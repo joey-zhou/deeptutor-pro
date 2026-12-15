@@ -1,0 +1,142 @@
+<div align="center">
+
+# deeptutor-pro
+
+**面向 [`HKUDS/DeepTutor`](https://github.com/HKUDS/DeepTutor) 的机构多租户 Java 服务端：四层教务体系、1.2s 全双工可打断语音私教、未成年防沉迷与微信小程序扩展底座**
+
+[English](./README.md) | [简体中文](./README_CN.md) | [架构设计](./docs/ARCHITECTURE.md)
+
+[![License](https://img.shields.io/badge/License-Apache%202.0-blue.svg)](./LICENSE)
+[![CI](https://github.com/joey-zhou/deeptutor-pro/actions/workflows/ci.yml/badge.svg)](https://github.com/joey-zhou/deeptutor-pro/actions/workflows/ci.yml)
+[![Java](https://img.shields.io/badge/Java-25-orange.svg)](https://openjdk.org/)
+[![Spring Boot](https://img.shields.io/badge/Spring%20Boot-4.2-6DB33F.svg)](https://spring.io/projects/spring-boot)
+[![Spring AI](https://img.shields.io/badge/Spring%20AI-2.1-6DB33F.svg)](https://spring.io/projects/spring-ai)
+[![Vue](https://img.shields.io/badge/Vue-3.5-4FC08D.svg)](https://vuejs.org/)
+[![Status](https://img.shields.io/badge/Status-v0.1.0%20就绪-brightgreen.svg)](#路线图)
+
+<br />
+
+![deeptutor-pro 15 秒功能演示](./docs/assets/demo.gif)
+
+</div>
+
+---
+
+## 为什么需要 `deeptutor-pro`？
+
+[`HKUDS/DeepTutor`](https://github.com/HKUDS/DeepTutor)（v1.7.x）是非常优秀的 Agent-Native 个性化学习平台，具备多工作区学习流、三层可检视学习记忆图谱、可选基础多用户目录隔离（`auth.enabled=true` 与 `data/users/<uid>/`）以及可插拔基础 STT/TTS 语音输入输出能力。
+
+但当**学校、教培机构、职业考证团队与企业内训部门**希望将其规模化落地给成百上千名学员使用时，会遇到五个显著的工程与教务断层：
+
+| 维度 | 上游 `HKUDS/DeepTutor` (v1.7.5) | `deeptutor-pro`（机构级服务端） |
+| :--- | :--- | :--- |
+| **组织与教务层级** | 个人学习空间或扁平目录隔离（`data/users/<uid>/`） | **四层教务体系**：`机构 -> 班级 -> 讲师 -> 学员 / 家长`，基于 **MySQL 8.4 + Redis 7.4** 高并发强隔离 |
+| **教材分发与班级学情** | 学员各自维护个人笔记与学习图谱 | 讲师统一上传教材/题库**一键下发全班**、全班薄弱知识点热力雷达、纯 Apache-2.0 `PDFBox` **原页 BBox 高亮讲题** |
+| **实时语音私教交互** | 可插拔半双工 STT/TTS 语音 I/O 与异步解说课 | **~1.2s 全双工可随时打断实时语音私教**（WebRTC + 声学判停 + 附和词放行 + 随时插话追问），并与右侧 PDF 题目高亮实时联动 |
+| **未成年保护与合规** | 通用学习工作区 | 内置**未成年人保护闸门**（纯 CPU ONNX 内容安全过滤、每日学习时长配额、夜间宵禁与家长学情周报） |
+| **移动端与教务计费** | 桌面端 / Web 端（Next.js + Electron/AppImage） | 原生预留**微信小程序 API**、扫码进班、课时/额度账本与可插拔支付回调接口 |
+
+> **架构原则与声明**：`deeptutor-pro` 是面向 [`HKUDS/DeepTutor`](https://github.com/HKUDS/DeepTutor) 的独立社区机构级服务端项目（与 HKUDS 官方无隶属关系）。本项目通过版本化的 `DeepTutorEngineAdapter` 与上游 Python 核心推理引擎保持松耦合，将多租户教务数据、高并发全双工音视频流、安全防沉迷及商业计费能力完整收敛在 Java 25 服务端内。
+
+---
+
+## 总体架构
+
+```mermaid
+flowchart LR
+    subgraph Clients["多角色终端"]
+        Admin["Vue 3.5 机构与讲师后台\n（班级 / 教材分发 / 学情雷达）"]
+        Learner["学员网页学习工作区\n（分屏 PDF 高亮 + 全双工语音私教）"]
+        MiniApp["微信小程序 / 家长端\n（扫码进班 / 学情周报 / 课时订阅）"]
+    end
+
+    subgraph Server["deeptutor-pro (Java 25 + Spring Boot 4.2 + Spring AI 2.1)"]
+        Academic["四层教务 RBAC 与课时账本\n（机构 / 班级 / 讲师 / 学员 / 家长）"]
+        Safety["未成年保护与内容安全闸门\n（日配额 / 宵禁 / 本地 ONNX 审核）"]
+        Doc["纯 Apache-2.0 PDF 坐标引擎\n（Apache PDFBox + 章节坐标索引）"]
+        Voice["全双工实时语音管线\n（WebRTC / AEC / 判停 / 随时打断）"]
+        Bridge["上游引擎适配层\n（HTTP/SSE 桥接 + Spring AI 兜底）"]
+        Store["MySQL 8.4 + Redis 7.4\n（教务数据 / 学情聚合 / 用量账本）"]
+    end
+
+    subgraph Upstream["可插拔推理内核"]
+        DT["HKUDS/DeepTutor Python 引擎\n（多 Agent 推理环 + 三层记忆）"]
+        LLM["原生 Spring AI 模型直连\n（启发式追问 / 降级兜底）"]
+    end
+
+    Admin & Learner & MiniApp --> Academic
+    Academic --> Safety --> Voice & Doc
+    Voice & Doc --> Bridge
+    Bridge --> DT & LLM
+    Academic & Safety & Doc --> Store
+```
+
+详细租户表结构、全双工语音状态机及纯 Apache-2.0 文档解析边界请参阅 [docs/ARCHITECTURE.md](./docs/ARCHITECTURE.md)。
+
+---
+
+## 核心特性
+
+- **四层教务 RBAC 与班级管理**
+  - 严格隔离 `机构管理员 / 讲师 / 学员 / 家长` 权限，支持大班课并发访问与讲师一键下发标准化教材、讲义和测验题库。
+  - 自动聚合班级错题分布与薄弱知识点热力图，帮助讲师精准定位教学盲区。
+- **全双工可打断苏格拉底式语音私教**
+  - 基于 WebRTC 打造低时延实时语音交互，支持自然声学判停、随时插话打断与“嗯嗯”附和词放行，告别传统朗读式问答等待。
+  - 支持“边讲边标”：语音讲到某道例题或段落时，右侧 PDF 预览画布同步翻页并红框高亮对应原文区域。
+- **未成年安全护栏与家长闭环**
+  - 内置面向未成年学员的内容准入与输出过滤（可选纯 CPU ONNX 模型）、每日时长与提问额度上限、夜间宵禁控制，以及家长端周度学情摘要。
+- **微信生态与计费账本扩展**
+  - 提供面向微信小程序的标准化 REST/SSE 接口，支持扫码入班、机构级 Token/语音分钟数精算账本与可插拔课时包订阅回调。
+
+---
+
+## 快速开始（Docker Compose）
+
+> **说明**：全仓依赖均来自公开 Maven Central 与 npm 仓库，单仓 100% 独立自包含、`git clone` 后即可一键构建运行。首次启动会自动注入演示机构与四层教务角色（机构编码 `demo-academy`，密码 `demo1234`）。
+
+```bash
+# 1. 克隆仓库
+git clone https://github.com/joey-zhou/deeptutor-pro.git
+cd deeptutor-pro
+
+# 2. 准备环境变量配置
+cp .env.example .env
+# 按需在 .env 中填写 SPRING_AI_OPENAI_API_KEY 或启用 DEEPTUTOR_UPSTREAM_ENABLED=true
+
+# 3. 校验编排配置
+docker compose config
+
+# 4. 构建并启动 MySQL 8.4 + Redis 7.4 + deeptutor-pro（Web 界面与 API 统一监听 8080 端口）
+docker compose up -d --build
+```
+
+启动后打开 `http://localhost:8080`，一键切换演示角色体验全链路：
+- **讲师教务台**：上传 PDF 教材（纯 Apache-2.0 `PDFBox` 提取页/段落坐标）、一键下发班级、查看全班薄弱知识点热力雷达、配置未成年日配额与夜间休息时段。
+- **学员三栏分屏工作区**：左栏回看学习记录，中栏支持文字提问与全双工可打断语音私教（`/ws/voice` 随时打断冲刷、附和词放行、`played_ms` 上下文对齐），右栏 PDF.js 同步翻页高亮教材原文出处。
+- **家长周报预览页**：仅可查看已绑定学员近 7 日学习趋势、薄弱知识点与夜间守护状态，支持打印简报。
+
+### 本地开发环境要求
+
+- **JDK 25**（推荐 Eclipse Temurin 25）
+- **Maven 3.9+**
+- **Node.js 22+** 与 **pnpm 9+**（用于 `web/` 前端工作区）
+- **Docker**（用于 MySQL 8.4、Redis 7.4 及可选上游 `HKUDS/DeepTutor` 容器）
+
+---
+
+## 路线图
+
+- [x] **机构多租户与教务底座**：MySQL 四层教务库表、机构/班级/讲师/学员/家长 RBAC、纯 Apache-2.0 `PDFBox` 坐标索引、用量账本与松耦合 DeepTutor 桥接层 + 原生 Spring AI 2.1 苏格拉底引擎。
+- [x] **全双工语音私教、原页高亮与防沉迷**：WebSocket 全双工可打断语音管线（打断冲刷、`played_ms` 上下文截断、附和词放行、可选纯 CPU ONNX 判停与安全分类挂载点）、三栏分屏 PDF 高亮工作区、全班薄弱知识点热力雷达与家长 7 日学情周报。
+- [x] **微信生态与商业化扩展底座**：uni-app Vue 3 微信小程序参考端（`miniapp/`）、微信扫码进班、手机端作业答疑（未成年防沉迷零绕过）、可插拔课时包与 HMAC 防重放幂等微信支付回调、以及 5 类教学错因自动归类。
+- [ ] **后续规划（`v0.2+`）**：原生 WebRTC 媒体传输通道、跨机构 SSO 单点登录，以及可选轻量教学专精 ONNX 权重支持。
+
+---
+
+## 参与贡献
+
+欢迎提交 Issue 与 Pull Request。请确保所有引入的文档解析库与本地推理模型权重严格遵守 **Apache-2.0 / MIT** 商用友好许可。
+
+## 开源许可
+
+本项目采用 [Apache License 2.0](./LICENSE) 开源许可协议。Copyright 2026 JoeyZhou.

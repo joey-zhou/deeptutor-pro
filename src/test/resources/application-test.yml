@@ -1,0 +1,27 @@
+spring:
+  datasource:
+    url: jdbc:h2:mem:deeptutor_test;MODE=MySQL;DB_CLOSE_DELAY=-1;DATABASE_TO_LOWER=TRUE
+    username: sa
+    password:
+    driver-class-name: org.h2.Driver
+  flyway:
+    enabled: true
+    locations: classpath:db/migration
+  data:
+    redis:
+      host: localhost
+      port: 6399
+      timeout: 100ms
+  ai:
+    openai:
+      api-key: demo-not-configured
+
+deeptutor:
+  storage:
+    courseware-dir: ./target/test-courseware
+  upstream:
+    enabled: false
+  safety:
+    use-redis-counter: false
+  demo:
+    seed-enabled: false

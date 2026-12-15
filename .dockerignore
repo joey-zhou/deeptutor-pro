@@ -1,0 +1,16 @@
+.git/
+.gitignore
+AGENTS.md
+PLAN.md
+target/
+web/node_modules/
+web/dist/
+web/.vite/
+data/
+volumes/
+.env
+.env.*
+!.env.example
+*.log
+.idea/
+.vscode/

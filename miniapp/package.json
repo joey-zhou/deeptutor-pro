@@ -1,0 +1,22 @@
+{
+  "name": "deeptutor-pro-miniapp",
+  "version": "0.1.0",
+  "private": true,
+  "description": "WeChat Mini Program reference client (uni-app Vue 3) for deeptutor-pro",
+  "scripts": {
+    "dev:mp-weixin": "uni -p mp-weixin",
+    "build:mp-weixin": "uni build -p mp-weixin"
+  },
+  "dependencies": {
+    "@dcloudio/uni-app": "^3.0.0-4020920240930001",
+    "@dcloudio/uni-components": "^3.0.0-4020920240930001",
+    "@dcloudio/uni-mp-weixin": "^3.0.0-4020920240930001",
+    "vue": "^3.5.13"
+  },
+  "devDependencies": {
+    "@dcloudio/types": "^3.4.8",
+    "@dcloudio/vite-plugin-uni": "^3.0.0-4020920240930001",
+    "typescript": "^5.9.0",
+    "vite": "^5.4.0"
+  }
+}

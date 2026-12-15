@@ -1,0 +1,17 @@
+{
+  "name": "deeptutor-pro",
+  "appid": "",
+  "description": "机构多租户 AI 私教与家长学情周报微信小程序参考端",
+  "versionName": "0.1.0",
+  "versionCode": "100",
+  "vueVersion": "3",
+  "mp-weixin": {
+    "appid": "",
+    "setting": {
+      "urlCheck": false,
+      "es6": true,
+      "minified": true
+    },
+    "usingComponents": true
+  }
+}
