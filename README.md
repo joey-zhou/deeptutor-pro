@@ -95,19 +95,20 @@ See [docs/ARCHITECTURE.md](./docs/ARCHITECTURE.md) for tenant schema boundaries,
 > **Note**: All backend and frontend dependencies are resolved directly from public Maven Central / npmjs registries—100% self-contained and ready to build and run right after `git clone`. Demo roles (instructor, adult/minor student, guardian, institution admin) are seeded automatically on first boot.
 
 ```bash
-# 1. Clone the repository
+# 1. Clone the repository and prepare env
 git clone https://github.com/joey-zhou/deeptutor-pro.git
 cd deeptutor-pro
-
-# 2. Configure environment variables
 cp .env.example .env
-# Optionally set SPRING_AI_OPENAI_API_KEY or DEEPTUTOR_UPSTREAM_ENABLED=true in .env
+# Optionally set SPRING_AI_OPENAI_API_KEY in .env (works out of the box even without an external key)
 
-# 3. Validate compose configuration
-docker compose config
+# 2A. Fastest: start with prebuilt GHCR image (no local Java/Node build required)
+docker compose -f docker-compose.ghcr.yml up -d
 
-# 4. Build and start MySQL 8.4 + Redis 7.4 + deeptutor-pro (Web UI & API on port 8080)
+# 2B. Or build from source locally (MySQL 8.4 + Redis 7.4 + deeptutor-pro on port 8080)
 docker compose up -d --build
+
+# 2C. Optional: run alongside upstream HKUDS/DeepTutor (ghcr.io/hkuds/deeptutor:latest)
+docker compose -f docker-compose.ghcr.yml -f docker-compose.upstream.yml up -d
 ```
 
 Open `http://localhost:8080` and pick any seeded demo role (`demo-academy`, password `demo1234`) to try:

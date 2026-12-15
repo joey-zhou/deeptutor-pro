@@ -1,0 +1,36 @@
+# Optional sidecar overlay pairing deeptutor-pro with upstream HKUDS/DeepTutor (v1.7.x):
+#   docker compose -f docker-compose.ghcr.yml -f docker-compose.upstream.yml up -d
+# Or with local source build:
+#   docker compose -f docker-compose.yml -f docker-compose.upstream.yml up -d --build
+#
+# When upstream does not expose /api/v1/solve or has no LLM provider configured yet,
+# DeepTutorEngineAdapter automatically falls back to the native Spring AI 2.1 Socratic engine.
+
+services:
+  deeptutor-engine:
+    image: ghcr.io/hkuds/deeptutor:${DEEPTUTOR_UPSTREAM_TAG:-latest}
+    container_name: deeptutor-upstream-engine
+    restart: unless-stopped
+    ports:
+      - "${DEEPTUTOR_UPSTREAM_BACKEND_PORT:-8001}:8001"
+      - "${DEEPTUTOR_UPSTREAM_WEB_PORT:-3782}:3782"
+    volumes:
+      - ./data/upstream:/app/data
+      - ./data/upstream/workspace:/workspace
+    environment:
+      DEEPTUTOR_WORKSPACE_ROOT: /workspace
+      DEEPTUTOR_WORKSPACE_ALLOWED_ROOTS: /workspace
+    healthcheck:
+      test: ["CMD", "curl", "-f", "http://localhost:8001/health/ready"]
+      interval: 30s
+      timeout: 10s
+      retries: 3
+      start_period: 60s
+
+  deeptutor-pro:
+    environment:
+      DEEPTUTOR_UPSTREAM_ENABLED: "true"
+      DEEPTUTOR_UPSTREAM_URL: http://deeptutor-engine:8001
+    depends_on:
+      deeptutor-engine:
+        condition: service_started

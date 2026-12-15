@@ -82,7 +82,7 @@ flowchart LR
   - 自动聚合班级错题分布与薄弱知识点热力图，帮助讲师精准定位教学盲区。
 - **全双工可打断苏格拉底式语音私教**
   - 基于 WebRTC 打造低时延实时语音交互，支持自然声学判停、随时插话打断与“嗯嗯”附和词放行，告别传统朗读式问答等待。
-  - 支持“边讲边标”：语音讲到某道例题或段落时，右侧 PDF 预览画布同步翻页并红框高亮对应原文区域。
+  - 支持“边讲边标”：语音讲到某道例题或段落时，右侧 PDF 预览画布同步翻页并高亮标注对应原文区域。
 - **未成年安全护栏与家长闭环**
   - 内置面向未成年学员的内容准入与输出过滤（可选纯 CPU ONNX 模型）、每日时长与提问额度上限、夜间宵禁控制，以及家长端周度学情摘要。
 - **微信生态与计费账本扩展**
@@ -95,19 +95,20 @@ flowchart LR
 > **说明**：全仓依赖均来自公开 Maven Central 与 npm 仓库，单仓 100% 独立自包含、`git clone` 后即可一键构建运行。首次启动会自动注入演示机构与四层教务角色（机构编码 `demo-academy`，密码 `demo1234`）。
 
 ```bash
-# 1. 克隆仓库
+# 1. 克隆仓库并准备环境变量
 git clone https://github.com/joey-zhou/deeptutor-pro.git
 cd deeptutor-pro
-
-# 2. 准备环境变量配置
 cp .env.example .env
-# 按需在 .env 中填写 SPRING_AI_OPENAI_API_KEY 或启用 DEEPTUTOR_UPSTREAM_ENABLED=true
+# 可按需在 .env 中填写 SPRING_AI_OPENAI_API_KEY（不填外部 Key 也能零依赖开箱体验）
 
-# 3. 校验编排配置
-docker compose config
+# 2A. 极速启动：直接拉取公开 GHCR 镜像（免本地编译，约 10 秒拉起）
+docker compose -f docker-compose.ghcr.yml up -d
 
-# 4. 构建并启动 MySQL 8.4 + Redis 7.4 + deeptutor-pro（Web 界面与 API 统一监听 8080 端口）
+# 2B. 或本地源码构建启动（MySQL 8.4 + Redis 7.4 + deeptutor-pro，监听 8080 端口）
 docker compose up -d --build
+
+# 2C. 可选：与上游 HKUDS/DeepTutor（ghcr.io/hkuds/deeptutor:latest）双容器联调启动
+docker compose -f docker-compose.ghcr.yml -f docker-compose.upstream.yml up -d
 ```
 
 启动后打开 `http://localhost:8080`，一键切换演示角色体验全链路：
