@@ -86,19 +86,22 @@ public class AcousticEndpointDetector {
                 // ONNX 端点模型输出“用户已说完”概率 >= 0.72 时直接触发自然判停
                 boolean onnxComplete = tracker.hadSpeech && onnxProb >= 0.72;
                 tracker.update(speechActive, frameDurationMs);
+                long consecutiveSpeech = tracker.consecutiveSpeechMs;
+                long trailingSilence = tracker.trailingSilenceMs;
                 if (onnxComplete) {
                     tracker.reset();
                 }
-                return new FrameDecision(speechActive, onnxComplete, round4(rms), tracker.trailingSilenceMs, detectorMode);
+                return new FrameDecision(speechActive, onnxComplete, round4(rms), trailingSilence, consecutiveSpeech, detectorMode);
             }
         }
 
         boolean turnComplete = tracker.update(speechActive, frameDurationMs);
         long trailingSilence = tracker.trailingSilenceMs;
+        long consecutiveSpeech = tracker.consecutiveSpeechMs;
         if (turnComplete) {
             tracker.reset();
         }
-        return new FrameDecision(speechActive, turnComplete, round4(rms), trailingSilence, detectorMode);
+        return new FrameDecision(speechActive, turnComplete, round4(rms), trailingSilence, consecutiveSpeech, detectorMode);
     }
 
     private Double runOnnxTurnProbability(float[] samples) {
@@ -169,6 +172,7 @@ public class AcousticEndpointDetector {
         private final long silenceCommitMs;
         private boolean hadSpeech;
         private long trailingSilenceMs;
+        private long consecutiveSpeechMs;
 
         EndpointTracker(double rmsThreshold, long silenceCommitMs) {
             this.rmsThreshold = rmsThreshold;
@@ -180,8 +184,10 @@ public class AcousticEndpointDetector {
             if (speechActive) {
                 hadSpeech = true;
                 trailingSilenceMs = 0;
+                consecutiveSpeechMs += safeDuration;
                 return false;
             }
+            consecutiveSpeechMs = 0;
             if (!hadSpeech) {
                 return false;
             }
@@ -192,6 +198,7 @@ public class AcousticEndpointDetector {
         void reset() {
             hadSpeech = false;
             trailingSilenceMs = 0;
+            consecutiveSpeechMs = 0;
         }
     }
 
@@ -200,6 +207,7 @@ public class AcousticEndpointDetector {
             boolean turnComplete,
             double rmsEnergy,
             long trailingSilenceMs,
+            long consecutiveSpeechMs,
             String detectorMode) {
     }
 }

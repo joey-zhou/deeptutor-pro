@@ -1,6 +1,6 @@
 {
   "name": "deeptutor-pro-web",
-  "version": "0.1.0",
+  "version": "0.2.0",
   "private": true,
   "type": "module",
   "description": "Vue 3.5 institutional academic console and PDF-synchronized voice tutoring workspace",

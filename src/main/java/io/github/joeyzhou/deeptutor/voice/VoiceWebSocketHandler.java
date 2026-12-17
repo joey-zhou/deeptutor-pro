@@ -24,9 +24,11 @@ import java.math.RoundingMode;
 import java.net.URI;
 import java.net.URLDecoder;
 import java.nio.charset.StandardCharsets;
+import java.util.Base64;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.Optional;
 import java.util.concurrent.ConcurrentHashMap;
 
 /**
@@ -42,6 +44,7 @@ public class VoiceWebSocketHandler extends AbstractWebSocketHandler {
     private final MinorSafetyGuard minorSafetyGuard;
     private final TutorService tutorService;
     private final AcousticEndpointDetector endpointDetector;
+    private final SpeechProvider speechProvider;
     private final DeepTutorProperties properties;
     private final ObjectMapper objectMapper;
     private final ConcurrentHashMap<String, SessionBundle> sessions = new ConcurrentHashMap<>();
@@ -51,12 +54,14 @@ public class VoiceWebSocketHandler extends AbstractWebSocketHandler {
             MinorSafetyGuard minorSafetyGuard,
             TutorService tutorService,
             AcousticEndpointDetector endpointDetector,
+            SpeechProvider speechProvider,
             DeepTutorProperties properties,
             ObjectMapper objectMapper) {
         this.accessGuard = accessGuard;
         this.minorSafetyGuard = minorSafetyGuard;
         this.tutorService = tutorService;
         this.endpointDetector = endpointDetector;
+        this.speechProvider = speechProvider;
         this.properties = properties;
         this.objectMapper = objectMapper;
     }
@@ -90,6 +95,11 @@ public class VoiceWebSocketHandler extends AbstractWebSocketHandler {
         ready.put("type", "session_ready");
         ready.put("sessionId", ws.getId());
         ready.put("detectorMode", endpointDetector.getDetectorMode());
+        ready.put("asrMode", speechProvider.asrMode());
+        ready.put("ttsMode", speechProvider.ttsMode());
+        ready.put("ttsVoice", speechProvider.configuredTtsVoice());
+        ready.put("pcmSampleRate", PcmAudioCodec.SAMPLE_RATE);
+        ready.put("bargeInMinSpeechMs", properties.getVoice().getBargeInMinSpeechMs());
         ready.put("state", voiceSession.getState().name());
         sendJson(bundle, ready);
     }
@@ -137,23 +147,45 @@ public class VoiceWebSocketHandler extends AbstractWebSocketHandler {
         byte[] pcm = new byte[message.getPayloadLength()];
         message.getPayload().get(pcm);
         // 16kHz * 16-bit mono = 32 bytes/ms
-        int durationMs = Math.max(20, pcm.length / 32);
+        int durationMs = Math.max(20, pcm.length / PcmAudioCodec.BYTES_PER_MS);
         AcousticEndpointDetector.FrameDecision decision =
                 endpointDetector.analyzePcm16(pcm, durationMs, bundle.tracker);
+
+        // 讲解期检测到连续人声达到门限时主动触发声学打断，避免偶发杂音误触
+        if (bundle.voiceSession.getState() == VoiceSessionState.SPEAKING
+                && decision.speechActive()
+                && decision.consecutiveSpeechMs() >= properties.getVoice().getBargeInMinSpeechMs()) {
+            FullDuplexVoiceSession.SpeechOutcome bargeOutcome = bundle.voiceSession.forceBargeIn(null);
+            if (bargeOutcome.action() == FullDuplexVoiceSession.SpeechAction.BARGE_IN_FLUSH) {
+                sendBargeInFlush(bundle, bargeOutcome);
+            }
+        }
+
+        bundle.pcmBuffer.appendFrame(pcm, decision.speechActive());
+
         if (decision.turnComplete()) {
+            byte[] utterancePcm = bundle.pcmBuffer.drainAndReset();
+            long utteranceMs = PcmAudioCodec.durationMs(utterancePcm.length);
             sendJson(bundle, Map.of(
                     "type", "vad_endpoint",
                     "speechActive", false,
                     "turnComplete", true,
                     "rmsEnergy", decision.rmsEnergy(),
+                    "utteranceMs", utteranceMs,
                     "detectorMode", decision.detectorMode()
             ));
+            if (speechProvider.isAsrAvailable() && utteranceMs >= 200L) {
+                dispatchCloudAsr(bundle, utterancePcm, utteranceMs);
+            }
         }
     }
 
     @Override
     public void afterConnectionClosed(WebSocketSession ws, CloseStatus status) {
-        sessions.remove(ws.getId());
+        SessionBundle removed = sessions.remove(ws.getId());
+        if (removed != null) {
+            removed.pcmBuffer.clear();
+        }
     }
 
     private void handleSessionStart(SessionBundle bundle, JsonNode root) {
@@ -166,6 +198,7 @@ public class VoiceWebSocketHandler extends AbstractWebSocketHandler {
         }
         try {
             accessGuard.requireClassroomAccess(bundle.voiceSession.getActor(), classroomId);
+            bundle.pcmBuffer.clear();
             bundle.voiceSession.configureContext(classroomId, coursewareId);
             MinorSafetyGuard.SafetyDecision safety = minorSafetyGuard.evaluate(
                     bundle.voiceSession.getActor(), classroomId, null);
@@ -188,6 +221,10 @@ public class VoiceWebSocketHandler extends AbstractWebSocketHandler {
     private void handleSpeech(SessionBundle bundle, JsonNode root, boolean isFinal) {
         String text = root.path("text").asString("");
         Long playedMs = root.hasNonNull("playedMs") ? root.path("playedMs").asLong() : null;
+        processSpeechText(bundle, text, isFinal, playedMs);
+    }
+
+    private void processSpeechText(SessionBundle bundle, String text, boolean isFinal, Long playedMs) {
         FullDuplexVoiceSession.SpeechOutcome outcome = bundle.voiceSession.onUserSpeech(text, isFinal, playedMs);
 
         switch (outcome.action()) {
@@ -212,6 +249,23 @@ public class VoiceWebSocketHandler extends AbstractWebSocketHandler {
                 // 忽略空白语音片段
             }
         }
+    }
+
+    private void dispatchCloudAsr(SessionBundle bundle, byte[] utterancePcm, long utteranceMs) {
+        Thread.startVirtualThread(() -> {
+            Optional<String> transcript = speechProvider.transcribePcm16(
+                    utterancePcm, properties.getVoice().getAsrLanguage());
+            if (transcript.isEmpty() || !bundle.ws.isOpen()) {
+                return;
+            }
+            String text = transcript.get();
+            sendJson(bundle, Map.of(
+                    "type", "asr_transcript",
+                    "text", text,
+                    "utteranceMs", utteranceMs
+            ));
+            processSpeechText(bundle, text, true, null);
+        });
     }
 
     private void handleForceBargeIn(SessionBundle bundle, JsonNode root) {
@@ -256,10 +310,21 @@ public class VoiceWebSocketHandler extends AbstractWebSocketHandler {
                     return;
                 }
 
-                long firstChunkLatencyMs = Math.max(1L, (System.nanoTime() - requestStartNanos) / 1_000_000L);
+                long firstChunkLatencyMs = 0L;
+                boolean cloudTts = speechProvider.isTtsAvailable();
                 for (FullDuplexVoiceSession.TtsSegment seg : segments) {
                     if (bundle.voiceSession.currentGenerationId() != genId) {
                         return;
+                    }
+                    Optional<SpeechProvider.SynthesizedAudio> synthesized = cloudTts
+                            ? speechProvider.synthesizeSentence(seg.text())
+                            : Optional.empty();
+                    // 合成耗时期间若已被学员打断，立刻丢弃过期音频分片
+                    if (bundle.voiceSession.currentGenerationId() != genId) {
+                        return;
+                    }
+                    if (firstChunkLatencyMs == 0L) {
+                        firstChunkLatencyMs = Math.max(1L, (System.nanoTime() - requestStartNanos) / 1_000_000L);
                     }
                     Map<String, Object> chunk = new LinkedHashMap<>();
                     chunk.put("type", "tts_chunk");
@@ -269,6 +334,11 @@ public class VoiceWebSocketHandler extends AbstractWebSocketHandler {
                     chunk.put("startMs", seg.startMs());
                     chunk.put("endMs", seg.endMs());
                     chunk.put("estimatedMs", seg.estimatedMs());
+                    if (synthesized.isPresent()) {
+                        SpeechProvider.SynthesizedAudio audio = synthesized.get();
+                        chunk.put("audioBase64", Base64.getEncoder().encodeToString(audio.audioBytes()));
+                        chunk.put("audioMimeType", audio.mimeType());
+                    }
                     sendJson(bundle, chunk);
                 }
 
@@ -361,6 +431,7 @@ public class VoiceWebSocketHandler extends AbstractWebSocketHandler {
         private final WebSocketSession ws;
         private final FullDuplexVoiceSession voiceSession;
         private final AcousticEndpointDetector.EndpointTracker tracker;
+        private final PcmAudioCodec.UtteranceBuffer pcmBuffer = new PcmAudioCodec.UtteranceBuffer();
         private final Object sendLock = new Object();
 
         private SessionBundle(

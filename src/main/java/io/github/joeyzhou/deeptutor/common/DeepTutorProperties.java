@@ -201,8 +201,21 @@ public class DeepTutorProperties {
         private boolean enabled = true;
         private String turnModelPath = "./models/voice-edge-clean.onnx";
         private long silenceCommitMs = 650;
+        private long bargeInMinSpeechMs = 240;
         private double vadRmsThreshold = 0.018;
         private double charsPerSecond = 5.2;
+        private boolean asrEnabled = true;
+        private String asrBaseUrl = "";
+        private String asrApiKey = "";
+        private String asrModel = "whisper-1";
+        private String asrLanguage = "zh";
+        private boolean ttsEnabled = true;
+        private String ttsBaseUrl = "";
+        private String ttsApiKey = "";
+        private String ttsModel = "tts-1";
+        private String ttsVoice = "alloy";
+        private String ttsFormat = "mp3";
+        private int speechTimeoutSeconds = 20;
 
         public boolean isEnabled() {
             return enabled;
@@ -228,6 +241,14 @@ public class DeepTutorProperties {
             this.silenceCommitMs = silenceCommitMs;
         }
 
+        public long getBargeInMinSpeechMs() {
+            return bargeInMinSpeechMs;
+        }
+
+        public void setBargeInMinSpeechMs(long bargeInMinSpeechMs) {
+            this.bargeInMinSpeechMs = bargeInMinSpeechMs;
+        }
+
         public double getVadRmsThreshold() {
             return vadRmsThreshold;
         }
@@ -242,6 +263,102 @@ public class DeepTutorProperties {
 
         public void setCharsPerSecond(double charsPerSecond) {
             this.charsPerSecond = charsPerSecond;
+        }
+
+        public boolean isAsrEnabled() {
+            return asrEnabled;
+        }
+
+        public void setAsrEnabled(boolean asrEnabled) {
+            this.asrEnabled = asrEnabled;
+        }
+
+        public String getAsrBaseUrl() {
+            return asrBaseUrl;
+        }
+
+        public void setAsrBaseUrl(String asrBaseUrl) {
+            this.asrBaseUrl = asrBaseUrl;
+        }
+
+        public String getAsrApiKey() {
+            return asrApiKey;
+        }
+
+        public void setAsrApiKey(String asrApiKey) {
+            this.asrApiKey = asrApiKey;
+        }
+
+        public String getAsrModel() {
+            return asrModel;
+        }
+
+        public void setAsrModel(String asrModel) {
+            this.asrModel = asrModel;
+        }
+
+        public String getAsrLanguage() {
+            return asrLanguage;
+        }
+
+        public void setAsrLanguage(String asrLanguage) {
+            this.asrLanguage = asrLanguage;
+        }
+
+        public boolean isTtsEnabled() {
+            return ttsEnabled;
+        }
+
+        public void setTtsEnabled(boolean ttsEnabled) {
+            this.ttsEnabled = ttsEnabled;
+        }
+
+        public String getTtsBaseUrl() {
+            return ttsBaseUrl;
+        }
+
+        public void setTtsBaseUrl(String ttsBaseUrl) {
+            this.ttsBaseUrl = ttsBaseUrl;
+        }
+
+        public String getTtsApiKey() {
+            return ttsApiKey;
+        }
+
+        public void setTtsApiKey(String ttsApiKey) {
+            this.ttsApiKey = ttsApiKey;
+        }
+
+        public String getTtsModel() {
+            return ttsModel;
+        }
+
+        public void setTtsModel(String ttsModel) {
+            this.ttsModel = ttsModel;
+        }
+
+        public String getTtsVoice() {
+            return ttsVoice;
+        }
+
+        public void setTtsVoice(String ttsVoice) {
+            this.ttsVoice = ttsVoice;
+        }
+
+        public String getTtsFormat() {
+            return ttsFormat;
+        }
+
+        public void setTtsFormat(String ttsFormat) {
+            this.ttsFormat = ttsFormat;
+        }
+
+        public int getSpeechTimeoutSeconds() {
+            return speechTimeoutSeconds;
+        }
+
+        public void setSpeechTimeoutSeconds(int speechTimeoutSeconds) {
+            this.speechTimeoutSeconds = speechTimeoutSeconds;
         }
     }
 
