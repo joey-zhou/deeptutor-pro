@@ -64,14 +64,25 @@
               <a-tag v-else color="default">未下发</a-tag>
             </template>
             <template v-else-if="column.key === 'action'">
-              <a-button
-                size="small"
-                type="link"
-                :disabled="!selectedClassroomId || isPublishedToSelected(record)"
-                @click="handlePublish(record.id)"
-              >
-                下发到当前班
-              </a-button>
+              <a-space :size="4">
+                <a-button
+                  size="small"
+                  type="link"
+                  :disabled="!selectedClassroomId || isPublishedToSelected(record)"
+                  @click="handlePublish(record.id)"
+                >
+                  下发到当前班
+                </a-button>
+                <a-button
+                  size="small"
+                  type="link"
+                  :loading="generatingQuizForId === record.id"
+                  :disabled="!selectedClassroomId"
+                  @click="handleGenerateQuiz(record.id)"
+                >
+                  生成测验
+                </a-button>
+              </a-space>
             </template>
           </template>
         </a-table>
@@ -178,6 +189,7 @@ const uploadTitle = ref('')
 const selectedFile = ref<File | null>(null)
 const uploading = ref(false)
 const savingPolicy = ref(false)
+const generatingQuizForId = ref<number | null>(null)
 
 const policyForm = reactive({
   dailyLimitMinutes: 90,
@@ -201,7 +213,7 @@ const coursewareColumns = [
   { title: '教材名称', dataIndex: 'title', key: 'title' },
   { title: '解析结构', key: 'boxes' },
   { title: '下发状态', key: 'published' },
-  { title: '操作', key: 'action', width: 110 },
+  { title: '操作', key: 'action', width: 175 },
 ]
 
 function isPublishedToSelected(cw: CoursewareView) {
@@ -308,6 +320,20 @@ async function handlePublish(coursewareId: number) {
     await refreshAll()
   } catch (err) {
     message.error(err instanceof Error ? err.message : '下发失败')
+  }
+}
+
+async function handleGenerateQuiz(coursewareId: number) {
+  if (!selectedClassroomId.value) return
+  generatingQuizForId.value = coursewareId
+  try {
+    const quiz = await api.generateQuiz(selectedClassroomId.value, coursewareId, 3)
+    message.success(`已生成「${quiz.title}」（${quiz.questionCount} 题），学员端已可作答`)
+    await refreshAll()
+  } catch (err) {
+    message.error(err instanceof Error ? err.message : '生成测验失败')
+  } finally {
+    generatingQuizForId.value = null
   }
 }
 

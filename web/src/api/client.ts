@@ -227,9 +227,90 @@ export interface VoiceCapabilities {
   enabled: boolean
   wsPath: string
   detectorMode: string
+  asrMode: string
+  ttsMode: string
+  ttsVoice: string
+  pcmSampleRate: number
   silenceCommitMs: number
+  bargeInMinSpeechMs: number
   supportsBargeIn: boolean
   supportsBackchannelTolerance: boolean
+}
+
+export interface QuizQuestionView {
+  id: number
+  seq: number
+  topicName: string
+  prompt: string
+  options: string[]
+  correctIndex: number | null
+  hintText: string
+  citation: TutorCitation
+}
+
+export interface QuizDetailView {
+  id: number
+  classroomId: number
+  coursewareId: number
+  coursewareTitle: string
+  title: string
+  questionCount: number
+  createdAt: string
+  questions: QuizQuestionView[]
+}
+
+export interface GradedQuestionResult {
+  questionId: number
+  seq: number
+  topicName: string
+  selectedIndex: number
+  correctIndex: number
+  correct: boolean
+  hintText: string
+  explanation: string
+  citation: TutorCitation
+}
+
+export interface QuizSubmitResult {
+  attemptId: number
+  quizId: number
+  totalCount: number
+  correctCount: number
+  scorePercent: number
+  dueReviewCount: number
+  results: GradedQuestionResult[]
+}
+
+export interface ReviewCardView {
+  cardId: number
+  classroomId: number
+  coursewareId: number
+  questionId: number
+  topicName: string
+  prompt: string
+  options: string[]
+  hintText: string
+  repetitions: number
+  intervalDays: number
+  easeFactor: number
+  wrongCount: number
+  nextReviewAt: string
+  status: string
+  citation: TutorCitation
+}
+
+export interface ReviewSubmitResult {
+  cardId: number
+  correct: boolean
+  correctIndex: number
+  hintText: string
+  explanation: string
+  repetitions: number
+  intervalDays: number
+  easeFactor: number
+  nextReviewAt: string
+  status: string
+  citation: TutorCitation
 }
 
 const TOKEN_KEY = 'deeptutor_pro_token'
@@ -362,6 +443,26 @@ export const api = {
   getGuardianWeeklyReport: (studentId: number) =>
     request<GuardianWeeklyReport>(`/api/analytics/guardian/weekly-report/${studentId}`),
   getVoiceCapabilities: () => request<VoiceCapabilities>('/api/voice/capabilities'),
+
+  generateQuiz: (classroomId: number, coursewareId: number, questionCount = 3, title?: string) =>
+    request<QuizDetailView>('/api/quiz/generate', {
+      method: 'POST',
+      body: JSON.stringify({ classroomId, coursewareId, questionCount, title }),
+    }),
+  listClassroomQuizzes: (classroomId: number) =>
+    request<QuizDetailView[]>(`/api/quiz/classroom/${classroomId}`),
+  submitQuiz: (quizId: number, answers: Array<{ questionId: number; selectedIndex: number }>) =>
+    request<QuizSubmitResult>(`/api/quiz/${quizId}/submit`, {
+      method: 'POST',
+      body: JSON.stringify({ answers }),
+    }),
+  listDueReviews: (classroomId: number) =>
+    request<ReviewCardView[]>(`/api/quiz/reviews/due?classroomId=${classroomId}`),
+  submitReviewCard: (cardId: number, selectedIndex: number, confident = true) =>
+    request<ReviewSubmitResult>(`/api/quiz/reviews/${cardId}/submit`, {
+      method: 'POST',
+      body: JSON.stringify({ selectedIndex, confident }),
+    }),
 }
 
 export function buildVoiceWsUrl(): string {

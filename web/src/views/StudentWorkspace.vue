@@ -16,6 +16,25 @@
           :options="coursewareOptions"
           @change="onCoursewareChanged"
         />
+        <div class="mode-switch">
+          <button
+            type="button"
+            class="mode-btn"
+            :class="{ active: workspaceMode === 'tutor' }"
+            @click="workspaceMode = 'tutor'"
+          >
+            私教对话
+          </button>
+          <button
+            type="button"
+            class="mode-btn"
+            :class="{ active: workspaceMode === 'quiz' }"
+            @click="workspaceMode = 'quiz'"
+          >
+            随堂测验
+            <span v-if="dueReviews.length > 0" class="review-dot">{{ dueReviews.length }}</span>
+          </button>
+        </div>
       </a-space>
       <div class="safety-pill" v-if="safetyStatus && safetyStatus.audienceType === 'AUDIENCE_CHILD'" :class="{ blocked: !safetyStatus.allowedNow }">
         <span>今日已学 {{ safetyStatus.usedMinutesToday }} / {{ safetyStatus.dailyLimitMinutes }} 分钟</span>
@@ -49,16 +68,6 @@
       </aside>
 
       <section class="chat-pane">
-        <VoiceTutorBar
-          ref="voiceBarRef"
-          :classroom-id="selectedClassroomId"
-          :courseware-id="selectedCoursewareId"
-          :disabled="Boolean(blockedNotice)"
-          @citation="onVoiceCitations"
-          @turn-complete="onVoiceTurnComplete"
-          @safety-blocked="onVoiceSafetyBlocked"
-        />
-
         <a-alert
           v-if="blockedNotice"
           type="warning"
@@ -67,7 +76,18 @@
           class="blocked-banner"
         />
 
-        <div class="messages-scroll" ref="messagesRef">
+        <template v-if="workspaceMode === 'tutor'">
+          <VoiceTutorBar
+            ref="voiceBarRef"
+            :classroom-id="selectedClassroomId"
+            :courseware-id="selectedCoursewareId"
+            :disabled="Boolean(blockedNotice)"
+            @citation="onVoiceCitations"
+            @turn-complete="onVoiceTurnComplete"
+            @safety-blocked="onVoiceSafetyBlocked"
+          />
+
+          <div class="messages-scroll" ref="messagesRef">
           <div v-if="turns.length === 0" class="welcome-box">
             <h3>开始学习</h3>
             <p>文字提问或点击上方开启语音对话，均可同步定位教材出处。</p>
@@ -103,26 +123,38 @@
           </div>
         </div>
 
-        <div class="composer">
-          <a-textarea
-            v-model:value="questionInput"
-            :rows="2"
-            :disabled="asking || Boolean(blockedNotice)"
-            placeholder="输入你的问题（Ctrl+Enter 发送）"
-            @keydown.ctrl.enter.prevent="handleAsk"
-          />
-          <div class="composer-footer">
-            <span class="hint-text">Ctrl + Enter 发送</span>
-            <a-button
-              type="primary"
-              :loading="asking"
-              :disabled="!selectedClassroomId || !questionInput.trim() || Boolean(blockedNotice)"
-              @click="handleAsk"
-            >
-              发送
-            </a-button>
+          <div class="composer">
+            <a-textarea
+              v-model:value="questionInput"
+              :rows="2"
+              :disabled="asking || Boolean(blockedNotice)"
+              placeholder="输入你的问题（Ctrl+Enter 发送）"
+              @keydown.ctrl.enter.prevent="handleAsk"
+            />
+            <div class="composer-footer">
+              <span class="hint-text">Ctrl + Enter 发送</span>
+              <a-button
+                type="primary"
+                :loading="asking"
+                :disabled="!selectedClassroomId || !questionInput.trim() || Boolean(blockedNotice)"
+                @click="handleAsk"
+              >
+                发送
+              </a-button>
+            </div>
           </div>
-        </div>
+        </template>
+
+        <QuizPanel
+          v-else
+          :classroom-id="selectedClassroomId"
+          :quizzes="quizzes"
+          :due-reviews="dueReviews"
+          :disabled="Boolean(blockedNotice)"
+          @focus-citation="onQuizFocusCitation"
+          @updated="onQuizUpdated"
+          @safety-blocked="onVoiceSafetyBlocked"
+        />
       </section>
 
       <section class="pdf-pane">
@@ -143,12 +175,15 @@
 import { computed, nextTick, onMounted, ref } from 'vue'
 import { message } from 'ant-design-vue'
 import PdfHighlightViewer from '../components/PdfHighlightViewer.vue'
+import QuizPanel from '../components/QuizPanel.vue'
 import VoiceTutorBar from '../components/VoiceTutorBar.vue'
 import {
   api,
   ApiError,
   ClassroomView,
   CoursewareView,
+  QuizDetailView,
+  ReviewCardView,
   SafetyStatusView,
   TutorCitation,
   TutorTurnView,
@@ -159,6 +194,9 @@ const auth = useAuthStore()
 const classrooms = ref<ClassroomView[]>([])
 const coursewares = ref<CoursewareView[]>([])
 const turns = ref<TutorTurnView[]>([])
+const quizzes = ref<QuizDetailView[]>([])
+const dueReviews = ref<ReviewCardView[]>([])
+const workspaceMode = ref<'tutor' | 'quiz'>('tutor')
 
 const selectedClassroomId = ref<number | undefined>(undefined)
 const selectedCoursewareId = ref<number | null>(null)
@@ -242,6 +280,29 @@ async function onVoiceSafetyBlocked(messageText: string) {
   await loadSafety()
 }
 
+function onQuizFocusCitation(cite: TutorCitation) {
+  focusCitation(cite, [cite])
+}
+
+async function onQuizUpdated() {
+  await Promise.all([loadQuizzesAndReviews(), loadSafety()])
+}
+
+async function loadQuizzesAndReviews() {
+  if (!selectedClassroomId.value) return
+  try {
+    const [qList, rList] = await Promise.all([
+      api.listClassroomQuizzes(selectedClassroomId.value),
+      api.listDueReviews(selectedClassroomId.value),
+    ])
+    quizzes.value = qList
+    dueReviews.value = rList
+  } catch {
+    quizzes.value = []
+    dueReviews.value = []
+  }
+}
+
 async function scrollChatBottom() {
   await nextTick()
   if (messagesRef.value) {
@@ -268,7 +329,7 @@ async function onClassroomChanged() {
   activeHighlights.value = []
   focusPage.value = 1
   activeBoxId.value = null
-  await Promise.all([loadHistory(), loadSafety()])
+  await Promise.all([loadHistory(), loadSafety(), loadQuizzesAndReviews()])
 }
 
 async function onCoursewareChanged() {
@@ -627,6 +688,43 @@ onMounted(async () => {
 .pdf-pane {
   min-height: 0;
   height: 100%;
+}
+
+.mode-switch {
+  display: inline-flex;
+  background: #f1f5f9;
+  padding: 2px;
+  border-radius: 999px;
+  gap: 2px;
+}
+
+.mode-btn {
+  border: none;
+  background: transparent;
+  color: #475569;
+  padding: 4px 12px;
+  border-radius: 999px;
+  font-size: 12px;
+  font-weight: 500;
+  cursor: pointer;
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+}
+
+.mode-btn.active {
+  background: #fff;
+  color: #1d4ed8;
+  box-shadow: 0 1px 2px rgba(15, 23, 42, 0.08);
+}
+
+.review-dot {
+  background: #f59e0b;
+  color: #fff;
+  border-radius: 999px;
+  padding: 0 6px;
+  font-size: 11px;
+  line-height: 16px;
 }
 
 @media (max-width: 1160px) {

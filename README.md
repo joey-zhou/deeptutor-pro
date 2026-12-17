@@ -12,7 +12,7 @@
 [![Spring Boot](https://img.shields.io/badge/Spring%20Boot-4.2-6DB33F.svg)](https://spring.io/projects/spring-boot)
 [![Spring AI](https://img.shields.io/badge/Spring%20AI-2.1-6DB33F.svg)](https://spring.io/projects/spring-ai)
 [![Vue](https://img.shields.io/badge/Vue-3.5-4FC08D.svg)](https://vuejs.org/)
-[![Status](https://img.shields.io/badge/Status-v0.2.0%20Released-brightgreen.svg)](#roadmap)
+[![Status](https://img.shields.io/badge/Status-v0.3.0%20Released-brightgreen.svg)](#roadmap)
 
 <br />
 
@@ -131,7 +131,8 @@ Open `http://localhost:8080` and pick any seeded demo role (`demo-academy`, pass
 - [x] **Full-Duplex Voice Tutoring, BBox Sync & Minor Guard**: WebSocket full-duplex interruptible voice pipeline (barge-in queue flush, `played_ms` context truncation, backchannel tolerance, optional CPU ONNX turn/safety hooks), 3-column PDF highlight workspace, class knowledge-gap radar, and guardian 7-day digest.
 - [x] **Mobile Ecosystem & Commercial Billing Hooks**: WeChat Mini Program reference client (`miniapp/`, uni-app Vue 3), QR class enrollment, mobile homework Q&A under minor guard, pluggable quota packages with HMAC-verified idempotent WeChat Pay callbacks, and pedagogical error-cause auto-diagnosis.
 - [x] **Server-Side Binary PCM & Pluggable Cloud ASR/TTS (`v0.2`)**: Real 16kHz PCM binary streaming over `/ws/voice`, sustained-speech acoustic barge-in gate, bounded pre-roll WAV buffering, pluggable OpenAI-compatible ASR/TTS provider (`Whisper` / `TTS` / DashScope / local compatible gateways) with browser `AudioContext` instant-cut playback and zero-config browser fallback.
-- [ ] **Upcoming (`v0.2+`)**: Native WebRTC media transport option, multi-institution federation SSO, and optional lightweight pedagogical ONNX model weights.
+- [x] **PDF-Grounded Class Quizzes & SM-2 Spaced Repetition (`v0.3`)**: One-click textbook-to-quiz generation pinned to exact `PDFBox` page & BBox coordinates, student side-by-side quiz & wrong-answer passage jump, automatic classroom radar & error-diagnosis feedback, and SM-2 spaced repetition review cards under `MinorSafetyGuard`.
+- [ ] **Upcoming (`v0.4`)**: Native WebRTC media transport option, multi-institution federation SSO, and optional lightweight pedagogical ONNX model weights.
 
 ---
 
