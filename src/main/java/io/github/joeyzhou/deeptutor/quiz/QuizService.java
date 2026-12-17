@@ -23,6 +23,7 @@ import java.math.BigDecimal;
 import java.time.Clock;
 import java.time.LocalDate;
 import java.time.LocalDateTime;
+import java.time.temporal.ChronoUnit;
 import java.util.ArrayList;
 import java.util.HashMap;
 import java.util.List;
@@ -117,7 +118,7 @@ public class QuizService {
             throw BizException.badRequest("QUIZ_GENERATE_EMPTY", "未能从教材生成有效试题");
         }
 
-        LocalDateTime now = LocalDateTime.now(clock);
+        LocalDateTime now = nowSeconds();
         String quizTitle = (customTitle == null || customTitle.isBlank())
                 ? courseware.getTitle() + " · 随堂小测"
                 : customTitle.strip();
@@ -212,7 +213,7 @@ public class QuizService {
 
         CoursewareEntity cw = coursewareMapper.selectById(quiz.getCoursewareId());
         String cwTitle = cw == null ? "" : cw.getTitle();
-        LocalDateTime now = LocalDateTime.now(clock);
+        LocalDateTime now = nowSeconds();
 
         int correctCount = 0;
         List<GradedQuestionResult> graded = new ArrayList<>(questions.size());
@@ -269,7 +270,7 @@ public class QuizService {
 
     public List<ReviewCardView> listDueReviewCards(AuthUser actor, Long classroomId) {
         accessGuard.requireClassroomAccess(actor, classroomId);
-        LocalDateTime now = LocalDateTime.now(clock);
+        LocalDateTime now = nowSeconds();
         List<ReviewCardEntity> cards = reviewCardMapper.selectList(new LambdaQueryWrapper<ReviewCardEntity>()
                 .eq(ReviewCardEntity::getInstitutionId, actor.institutionId())
                 .eq(ReviewCardEntity::getClassroomId, classroomId)
@@ -336,7 +337,7 @@ public class QuizService {
 
         boolean correct = selectedIndex == q.getCorrectIndex();
         int quality = correct ? (confident ? 5 : 4) : 1;
-        LocalDateTime now = LocalDateTime.now(clock);
+        LocalDateTime now = nowSeconds();
         Sm2Scheduler.ReviewSchedule next = Sm2Scheduler.schedule(
                 card.getRepetitions(), card.getIntervalDays(), card.getEaseFactor(), quality, now);
 
@@ -433,6 +434,11 @@ public class QuizService {
                 .eq(ReviewCardEntity::getStatus, "DUE")
                 .le(ReviewCardEntity::getNextReviewAt, now));
         return cnt == null ? 0 : cnt.intValue();
+    }
+
+    private LocalDateTime nowSeconds() {
+        // 截断至秒级，避免 Linux 纳秒精度写入 MySQL/H2 TIMESTAMP 四舍五入导致 <= 比较漂移
+        return LocalDateTime.now(clock).truncatedTo(ChronoUnit.SECONDS);
     }
 
     private Map<Long, String> loadCoursewareTitles(List<Long> cwIds) {

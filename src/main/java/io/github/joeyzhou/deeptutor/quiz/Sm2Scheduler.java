@@ -3,6 +3,7 @@ package io.github.joeyzhou.deeptutor.quiz;
 import java.math.BigDecimal;
 import java.math.RoundingMode;
 import java.time.LocalDateTime;
+import java.time.temporal.ChronoUnit;
 
 /**
  * 标准 SM-2 间隔重复算法：根据作答质量动态计算下次复习间隔与难度系数，
@@ -46,7 +47,7 @@ public final class Sm2Scheduler {
 
         // 连续稳定掌握 3 次且间隔拉长到 14 天以上时标记为已掌握
         String status = (nextReps >= 3 && nextInterval >= 14) ? "MASTERED" : "DUE";
-        LocalDateTime nextReviewAt = now.plusDays(nextInterval);
+        LocalDateTime nextReviewAt = now.truncatedTo(ChronoUnit.SECONDS).plusDays(nextInterval);
         return new ReviewSchedule(nextReps, nextInterval, nextEf, nextReviewAt, status);
     }
 
