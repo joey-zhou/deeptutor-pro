@@ -313,6 +313,35 @@ export interface ReviewSubmitResult {
   citation: TutorCitation
 }
 
+export interface UpstreamStatusView {
+  enabled: boolean
+  reachable: boolean
+  configuredUrl: string
+  protocolMode: string
+  upstreamProtocolVersion: string
+  workerCount: number
+  coordinationMode: string
+  redisStatus: string
+  fallbackEngine: string
+}
+
+export interface SkippedRosterRow {
+  lineNo: number
+  identifier: string
+  reason: string
+}
+
+export interface RosterImportSummary {
+  classroomId: number
+  classroomName: string
+  totalRows: number
+  createdStudents: number
+  reusedStudents: number
+  enrolledCount: number
+  guardianLinksCreated: number
+  skippedRows: SkippedRosterRow[]
+}
+
 const TOKEN_KEY = 'deeptutor_pro_token'
 
 export function getStoredToken(): string {
@@ -372,6 +401,11 @@ export const api = {
       body: JSON.stringify({ inviteCode }),
     }),
   listVisibleStudents: () => request<MemberView[]>('/api/academic/students'),
+  importRosterCsv: (classroomId: number, csvContent: string) =>
+    request<RosterImportSummary>(`/api/academic/classrooms/${classroomId}/roster-import`, {
+      method: 'POST',
+      body: JSON.stringify({ csvContent }),
+    }),
 
   listInstitutionCourseware: () => request<CoursewareView[]>('/api/courseware'),
   listClassroomCourseware: (classroomId: number) =>
@@ -412,6 +446,7 @@ export const api = {
     const q = coursewareId ? `&coursewareId=${coursewareId}` : ''
     return request<TutorTurnView[]>(`/api/tutor/history?classroomId=${classroomId}${q}`)
   },
+  getUpstreamStatus: () => request<UpstreamStatusView>('/api/tutor/upstream-status'),
 
   getSafetyStatus: (studentId?: number, classroomId?: number) => {
     const params = new URLSearchParams()

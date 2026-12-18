@@ -12,7 +12,7 @@
 [![Spring Boot](https://img.shields.io/badge/Spring%20Boot-4.2-6DB33F.svg)](https://spring.io/projects/spring-boot)
 [![Spring AI](https://img.shields.io/badge/Spring%20AI-2.1-6DB33F.svg)](https://spring.io/projects/spring-ai)
 [![Vue](https://img.shields.io/badge/Vue-3.5-4FC08D.svg)](https://vuejs.org/)
-[![Status](https://img.shields.io/badge/Status-v0.3.0%20已发布-brightgreen.svg)](#路线图)
+[![Status](https://img.shields.io/badge/Status-v0.4.0%20已发布-brightgreen.svg)](#路线图)
 
 <br />
 
@@ -132,7 +132,8 @@ docker compose -f docker-compose.ghcr.yml -f docker-compose.upstream.yml up -d
 - [x] **微信生态与商业化扩展底座**：uni-app Vue 3 微信小程序参考端（`miniapp/`）、微信扫码进班、手机端作业答疑（未成年防沉迷零绕过）、可插拔课时包与 HMAC 防重放幂等微信支付回调、以及 5 类教学错因自动归类。
 - [x] **服务端真·全双工音频流与可插拔云端 ASR/TTS（`v0.2`）**：`/ws/voice` 16kHz PCM 二进制实时上行、讲解期连续人声声学自动打断、带预录与上限保护的 WAV 缓冲、可插拔 OpenAI 兼容云端语音网关（兼容 OpenAI、阿里百炼、本地 Whisper/Kokoro 等）及前端 `AudioContext` 硬件级秒停播报（未配 Key 自动回退浏览器语音）。
 - [x] **教材随堂测验与 SM-2 错题复练闭环（`v0.3`）**：讲师基于已上传 PDF 一键生成绑定原页 BBox 坐标的随堂小测，学员分屏作答并一键跳回教材原文高亮区，错题自动反哺班级热力雷达、5 类错因诊断与 SM-2 间隔重复复习卡片（全程强制走未成年防沉迷闸门）。
-- [ ] **后续规划（`v0.4`）**：原生 WebRTC 媒体传输通道、跨机构 SSO 单点登录，以及可选轻量教学专精 ONNX 权重支持。
+- [x] **上游 DeepTutor v1.7.x 真实协议桥接与 CSV 批量花名册导入（`v0.4`）**：使用 JDK 25 原生 WebSocket 对接上游 `HKUDS/DeepTutor` v1.7.x Turn Protocol v2.0（`/ws`）并在讲师台实时探测 `/health/ready` 与 `/api/system/runtime`；新增中英双语表头 / UTF-8 BOM CSV 批量导入，一次完成学员建档、入班与家长自动绑定（防跨机构及防覆写非学员角色）。
+- [ ] **后续规划（`v0.5`）**：原生 WebRTC 媒体传输通道、跨机构 OIDC/SSO 单点登录，以及可选轻量教学专精 ONNX 权重支持。
 
 ---
 

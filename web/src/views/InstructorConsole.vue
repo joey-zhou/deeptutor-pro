@@ -2,12 +2,25 @@
   <div class="console-grid">
     <!-- 左列：班级管理 + PDF 教材上传与一键下发 -->
     <div class="console-main">
-      <a-card title="班级管理" :bordered="false" class="panel-card">
+      <a-card :bordered="false" class="panel-card">
+        <template #title>
+          <a-space :size="8">
+            <span>班级管理</span>
+            <a-tag v-if="upstreamStatus?.enabled && upstreamStatus.reachable" color="green">
+              上游 DeepTutor {{ upstreamStatus.upstreamProtocolVersion || 'v2.0' }} 已连接
+            </a-tag>
+            <a-tag v-else-if="upstreamStatus?.enabled" color="orange">
+              上游离线 · 自动兜底 Spring AI
+            </a-tag>
+            <a-tag v-else color="blue">原生 Spring AI 引擎</a-tag>
+          </a-space>
+        </template>
         <template #extra>
           <a-space>
-            <a-input v-model:value="newClassName" placeholder="新班级名称" size="small" style="width: 150px" />
-            <a-input v-model:value="newClassSubject" placeholder="学科" size="small" style="width: 88px" />
+            <a-input v-model:value="newClassName" placeholder="新班级名称" size="small" style="width: 140px" />
+            <a-input v-model:value="newClassSubject" placeholder="学科" size="small" style="width: 78px" />
             <a-button type="primary" size="small" :loading="creatingClass" @click="handleCreateClass">新建班级</a-button>
+            <a-button size="small" :disabled="!selectedClassroomId" @click="openRosterModal">批量导入花名册</a-button>
           </a-space>
         </template>
         <div class="class-list">
@@ -154,6 +167,44 @@
         </a-form>
       </a-card>
     </div>
+
+    <a-modal
+      v-model:open="rosterModalOpen"
+      title="批量导入班级花名册（CSV）"
+      ok-text="开始导入"
+      cancel-text="关闭"
+      :confirm-loading="importingRoster"
+      @ok="handleImportRoster"
+    >
+      <div class="roster-toolbar">
+        <a-space>
+          <a-button size="small" @click="downloadCsvTemplate">下载 CSV 模板</a-button>
+          <label class="file-pick-btn">
+            <input type="file" accept=".csv,text/csv" @change="onCsvFileSelected" />
+            选择 CSV 文件
+          </label>
+        </a-space>
+        <span class="roster-hint">支持中英表头，自动建档入班并关联家长</span>
+      </div>
+      <a-textarea
+        v-model:value="rosterCsvText"
+        :rows="7"
+        placeholder="username,display_name,audience_type,password,guardian_username,guardian_name"
+      />
+      <div v-if="rosterResult" class="roster-result">
+        <div>
+          本次共处理 {{ rosterResult.totalRows }} 行：新建学员 <strong>{{ rosterResult.createdStudents }}</strong>，
+          复用已有 <strong>{{ rosterResult.reusedStudents }}</strong>，
+          新入班 <strong>{{ rosterResult.enrolledCount }}</strong>，
+          绑定家长 <strong>{{ rosterResult.guardianLinksCreated }}</strong>。
+        </div>
+        <ul v-if="rosterResult.skippedRows.length > 0" class="skip-list">
+          <li v-for="item in rosterResult.skippedRows" :key="`${item.lineNo}-${item.identifier}`">
+            第 {{ item.lineNo }} 行（{{ item.identifier || '空账号' }}）：{{ item.reason }}
+          </li>
+        </ul>
+      </div>
+    </a-modal>
   </div>
 </template>
 
@@ -168,7 +219,9 @@ import {
   CoursewareView,
   InstitutionUsageSummary,
   MemberView,
+  RosterImportSummary,
   SafetyStatusView,
+  UpstreamStatusView,
 } from '../api/client'
 
 const classrooms = ref<ClassroomView[]>([])
@@ -176,6 +229,12 @@ const coursewares = ref<CoursewareView[]>([])
 const students = ref<MemberView[]>([])
 const summary = ref<InstitutionUsageSummary | null>(null)
 const radar = ref<ClassroomRadarView | null>(null)
+const upstreamStatus = ref<UpstreamStatusView | null>(null)
+
+const rosterModalOpen = ref(false)
+const rosterCsvText = ref('')
+const importingRoster = ref(false)
+const rosterResult = ref<RosterImportSummary | null>(null)
 
 const selectedClassroomId = ref<number | undefined>(undefined)
 const selectedStudentId = ref<number | undefined>(undefined)
@@ -240,16 +299,18 @@ async function loadClassroomRadar() {
 }
 
 async function refreshAll() {
-  const [clsList, cwList, stuList, instSummary] = await Promise.all([
+  const [clsList, cwList, stuList, instSummary, upStatus] = await Promise.all([
     api.listClassrooms(),
     api.listInstitutionCourseware(),
     api.listVisibleStudents(),
     api.getInstitutionSummary(),
+    api.getUpstreamStatus().catch(() => null),
   ])
   classrooms.value = clsList
   coursewares.value = cwList
   students.value = stuList
   summary.value = instSummary
+  upstreamStatus.value = upStatus
 
   if (!selectedClassroomId.value && clsList.length > 0) {
     selectedClassroomId.value = clsList[0].id
@@ -360,6 +421,56 @@ async function handleSavePolicy() {
   }
 }
 
+function openRosterModal() {
+  rosterResult.value = null
+  if (!rosterCsvText.value.trim()) {
+    rosterCsvText.value =
+      'username,display_name,audience_type,password,guardian_username,guardian_name\n' +
+      'stu_wang,王小明,CHILD,demo1234,parent_wang,王家长\n'
+  }
+  rosterModalOpen.value = true
+}
+
+function downloadCsvTemplate() {
+  const csv =
+    '\uFEFFusername,display_name,audience_type,password,guardian_username,guardian_name\r\n' +
+    'stu_wang,王小明,CHILD,demo1234,parent_wang,王家长\r\n' +
+    'stu_li,李思雨,ADULT,demo1234,,\r\n'
+  const blob = new Blob([csv], { type: 'text/csv;charset=utf-8;' })
+  const url = URL.createObjectURL(blob)
+  const link = document.createElement('a')
+  link.href = url
+  link.download = 'roster-template.csv'
+  link.click()
+  URL.revokeObjectURL(url)
+}
+
+async function onCsvFileSelected(event: Event) {
+  const input = event.target as HTMLInputElement
+  const file = input.files?.[0]
+  if (!file) return
+  rosterCsvText.value = await file.text()
+  input.value = ''
+}
+
+async function handleImportRoster() {
+  if (!selectedClassroomId.value || !rosterCsvText.value.trim()) {
+    message.warning('请先填写或选择 CSV 花名册内容')
+    return
+  }
+  importingRoster.value = true
+  try {
+    const res = await api.importRosterCsv(selectedClassroomId.value, rosterCsvText.value)
+    rosterResult.value = res
+    message.success(`导入完成：新入班 ${res.enrolledCount} 人，绑定家长 ${res.guardianLinksCreated} 人`)
+    await refreshAll()
+  } catch (err) {
+    message.error(err instanceof Error ? err.message : '导入失败')
+  } finally {
+    importingRoster.value = false
+  }
+}
+
 onMounted(() => {
   void refreshAll()
 })
@@ -373,6 +484,36 @@ onMounted(() => {
   padding: 12px 16px;
   max-width: 1440px;
   margin: 0 auto;
+}
+
+.roster-toolbar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  margin-bottom: 10px;
+  flex-wrap: wrap;
+}
+
+.roster-hint {
+  font-size: 12px;
+  color: #64748b;
+}
+
+.roster-result {
+  margin-top: 10px;
+  padding: 10px 12px;
+  border-radius: 8px;
+  background: #f8fafc;
+  border: 1px solid #e2e8f0;
+  font-size: 12.5px;
+  color: #334155;
+}
+
+.skip-list {
+  margin: 6px 0 0;
+  padding-left: 18px;
+  color: #b45309;
 }
 
 .console-main,

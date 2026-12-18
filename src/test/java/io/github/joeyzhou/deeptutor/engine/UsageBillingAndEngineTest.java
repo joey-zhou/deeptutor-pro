@@ -36,7 +36,9 @@ import java.math.BigDecimal;
 import java.net.InetSocketAddress;
 import java.nio.charset.StandardCharsets;
 import java.util.List;
+import java.util.Map;
 import java.util.Optional;
+import tools.jackson.databind.ObjectMapper;
 
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
@@ -67,8 +69,24 @@ class UsageBillingAndEngineTest {
         BigDecimal cost = usageBillingService.calculateCostCents(900, 600, new BigDecimal("2.50"));
         assertThat(cost).isEqualByComparingTo(new BigDecimal("7.8000"));
 
-        // 2. 验证 DeepTutorEngineAdapter 正常桥接上游与异常降级
+        // 2. 验证 DeepTutorEngineAdapter 多协议桥接（WS v2.0 报文、/api/system/runtime 探针与 HTTP 兜底）
         HttpServer mockUpstream = HttpServer.create(new InetSocketAddress(0), 0);
+        mockUpstream.createContext("/health/ready", exchange -> {
+            byte[] body = "{\"status\":\"ok\"}".getBytes(StandardCharsets.UTF_8);
+            exchange.sendResponseHeaders(200, body.length);
+            try (OutputStream os = exchange.getResponseBody()) {
+                os.write(body);
+            }
+        });
+        mockUpstream.createContext("/api/system/runtime", exchange -> {
+            byte[] body = "{\"worker_id\":\"w1\",\"worker_count\":2,\"coordination_mode\":\"redis\",\"redis_status\":\"ok\",\"protocol_version\":\"2.0\"}"
+                    .getBytes(StandardCharsets.UTF_8);
+            exchange.getResponseHeaders().add("Content-Type", "application/json");
+            exchange.sendResponseHeaders(200, body.length);
+            try (OutputStream os = exchange.getResponseBody()) {
+                os.write(body);
+            }
+        });
         mockUpstream.createContext("/api/v1/solve", exchange -> {
             byte[] body = "{\"answer\":\"先回想一下二次函数顶点式中的 h 和 k 分别代表什么？\",\"promptTokens\":120,\"completionTokens\":80,\"topic\":\"顶点式\"}"
                     .getBytes(StandardCharsets.UTF_8);
@@ -87,6 +105,29 @@ class UsageBillingAndEngineTest {
             props.getUpstream().setTimeoutSeconds(3);
 
             DeepTutorEngineAdapter adapter = new DeepTutorEngineAdapter(props);
+            DeepTutorEngineAdapter.UpstreamStatusView status = adapter.probeUpstreamStatus();
+            assertThat(status.enabled()).isTrue();
+            assertThat(status.reachable()).isTrue();
+            assertThat(status.upstreamProtocolVersion()).isEqualTo("2.0");
+            assertThat(status.workerCount()).isEqualTo(2);
+            assertThat(status.coordinationMode()).isEqualTo("redis");
+
+            // 验证 WS v2.0 start_turn 报文严格符合上游 TurnRequest 白名单及事件流汇聚
+            assertThat(DeepTutorEngineAdapter.resolveWsUri("https://tutor.example.com/").toString())
+                    .isEqualTo("wss://tutor.example.com/ws");
+            Map<String, Object> cmd = DeepTutorEngineAdapter.buildStartTurnPayload("inst_1_class_10_student_1", "顶点式？", List.of());
+            assertThat(cmd).containsEntry("type", "start_turn")
+                    .containsEntry("protocol_version", "2.0")
+                    .containsEntry("capability", "chat")
+                    .containsOnlyKeys("type", "protocol_version", "content", "capability", "workspace_id", "client_submission_id");
+
+            DeepTutorEngineAdapter.TurnStreamCollector collector = new DeepTutorEngineAdapter.TurnStreamCollector(new ObjectMapper());
+            collector.processEventJson("{\"type\":\"thinking\",\"content\":\"ignore\"}");
+            collector.processEventJson("{\"type\":\"content\",\"content\":\"先观察\"}");
+            collector.processEventJson("{\"type\":\"content\",\"content\":\"顶点坐标。\"}");
+            collector.processEventJson("{\"type\":\"done\"}");
+            assertThat(collector.completionFuture().join()).isEqualTo("先观察顶点坐标。");
+
             AuthUser dummyStudent = new AuthUser(1L, 1L, "s", "S", RoleType.STUDENT, AudienceType.AUDIENCE_ADULT);
             Optional<EngineResult> upstreamHit = adapter.trySolve(dummyStudent, 10L, "顶点式怎么配？", List.of());
             assertThat(upstreamHit).isPresent();

@@ -13,7 +13,7 @@
 
     <groupId>io.github.joeyzhou</groupId>
     <artifactId>deeptutor-pro</artifactId>
-    <version>0.3.0</version>
+    <version>0.4.0</version>
     <packaging>jar</packaging>
 
     <name>deeptutor-pro</name>

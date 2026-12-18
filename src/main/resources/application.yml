@@ -63,6 +63,7 @@ deeptutor:
     enabled: ${DEEPTUTOR_UPSTREAM_ENABLED:false}
     url: ${DEEPTUTOR_UPSTREAM_URL:http://deeptutor-engine:8001}
     api-key: ${DEEPTUTOR_UPSTREAM_API_KEY:}
+    protocol: ${DEEPTUTOR_UPSTREAM_PROTOCOL:auto}
     timeout-seconds: ${DEEPTUTOR_UPSTREAM_TIMEOUT_SECONDS:15}
   safety:
     default-daily-minutes: ${CHILD_SAFETY_DAILY_MINUTES:90}

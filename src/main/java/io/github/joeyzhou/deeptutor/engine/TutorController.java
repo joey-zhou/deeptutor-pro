@@ -23,10 +23,15 @@ public class TutorController {
 
     private final AcademicAccessGuard accessGuard;
     private final TutorService tutorService;
+    private final DeepTutorEngineAdapter upstreamAdapter;
 
-    public TutorController(AcademicAccessGuard accessGuard, TutorService tutorService) {
+    public TutorController(
+            AcademicAccessGuard accessGuard,
+            TutorService tutorService,
+            DeepTutorEngineAdapter upstreamAdapter) {
         this.accessGuard = accessGuard;
         this.tutorService = tutorService;
+        this.upstreamAdapter = upstreamAdapter;
     }
 
     @PostMapping("/ask")
@@ -47,6 +52,13 @@ public class TutorController {
             @RequestParam(value = "coursewareId", required = false) Long coursewareId) {
         AuthUser actor = accessGuard.currentUser();
         return ApiResponse.ok(tutorService.listHistory(actor, classroomId, coursewareId));
+    }
+
+    @GetMapping("/upstream-status")
+    public ApiResponse<DeepTutorEngineAdapter.UpstreamStatusView> upstreamStatus() {
+        AuthUser actor = accessGuard.currentUser();
+        accessGuard.requireInstructorOrAdmin(actor);
+        return ApiResponse.ok(upstreamAdapter.probeUpstreamStatus());
     }
 
     public record TutorAskRequest(

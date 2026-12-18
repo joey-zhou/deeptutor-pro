@@ -3,8 +3,8 @@
 # Or with local source build:
 #   docker compose -f docker-compose.yml -f docker-compose.upstream.yml up -d --build
 #
-# When upstream does not expose /api/v1/solve or has no LLM provider configured yet,
-# DeepTutorEngineAdapter automatically falls back to the native Spring AI 2.1 Socratic engine.
+# DeepTutorEngineAdapter connects via HKUDS/DeepTutor v1.7.x Turn Protocol v2.0 (/ws)
+# and automatically falls back to native Spring AI 2.1 when upstream has no LLM configured yet.
 
 services:
   deeptutor-engine:

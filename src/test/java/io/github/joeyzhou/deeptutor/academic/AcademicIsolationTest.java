@@ -38,6 +38,8 @@ class AcademicIsolationTest {
     private AcademicAccessGuard accessGuard;
     @Autowired
     private CoursewareService coursewareService;
+    @Autowired
+    private RosterImportService rosterImportService;
 
     @Test
     void enforcesCrossInstitutionAndFourTierBoundaries() throws IOException {
@@ -128,6 +130,29 @@ class AcademicIsolationTest {
                 .isInstanceOf(BizException.class)
                 .extracting(ex -> ((BizException) ex).getCode())
                 .isEqualTo("COURSEWARE_ACCESS_DENIED");
+
+        // 机构级 CSV 花名册批量导入：UTF-8 BOM + 中文表头 + 引号姓名 + 家长自动绑定 + 拒绝覆写讲师账号 + 幂等重导 + 跨机构拦截
+        String csv = "\uFEFF账号,姓名,人群类型,初始密码,家长账号,家长姓名\r\n"
+                + "csv_stu_1,\"王,小明\",未成年,pass9999,csv_parent_1,王家长\r\n"
+                + "teacherA1,试图覆写讲师,成年,pass9999,,\r\n";
+        RosterImportService.RosterImportSummary imported = rosterImportService.importCsv(teacherA1, classA1.getId(), csv);
+        assertThat(imported.createdStudents()).isEqualTo(1);
+        assertThat(imported.enrolledCount()).isEqualTo(1);
+        assertThat(imported.guardianLinksCreated()).isEqualTo(1);
+        assertThat(imported.skippedRows()).hasSize(1);
+        assertThat(imported.skippedRows().getFirst().identifier()).isEqualTo("teacherA1");
+
+        // 重复导入幂等，不重复入班或建档
+        RosterImportService.RosterImportSummary reimported = rosterImportService.importCsv(teacherA1, classA1.getId(), csv);
+        assertThat(reimported.createdStudents()).isZero();
+        assertThat(reimported.reusedStudents()).isEqualTo(1);
+        assertThat(reimported.enrolledCount()).isZero();
+        assertThat(reimported.guardianLinksCreated()).isZero();
+
+        assertThatThrownBy(() -> rosterImportService.importCsv(adminB, classA1.getId(), csv))
+                .isInstanceOf(BizException.class)
+                .extracting(ex -> ((BizException) ex).getCode())
+                .isEqualTo("CROSS_INSTITUTION_DENIED");
     }
 
     private byte[] minimalPdf(String line) throws IOException {

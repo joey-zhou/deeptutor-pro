@@ -87,6 +87,7 @@ public class DeepTutorProperties {
         private boolean enabled = false;
         private String url = "http://deeptutor-engine:8001";
         private String apiKey = "";
+        private String protocol = "auto";
         private int timeoutSeconds = 15;
 
         public boolean isEnabled() {
@@ -111,6 +112,14 @@ public class DeepTutorProperties {
 
         public void setApiKey(String apiKey) {
             this.apiKey = apiKey;
+        }
+
+        public String getProtocol() {
+            return protocol;
+        }
+
+        public void setProtocol(String protocol) {
+            this.protocol = protocol;
         }
 
         public int getTimeoutSeconds() {
