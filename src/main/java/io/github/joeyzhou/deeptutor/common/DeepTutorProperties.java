@@ -442,6 +442,7 @@ public class DeepTutorProperties {
 
     public static class Demo {
         private boolean seedEnabled = true;
+        private boolean seedSampleCourseware = false;
 
         public boolean isSeedEnabled() {
             return seedEnabled;
@@ -449,6 +450,14 @@ public class DeepTutorProperties {
 
         public void setSeedEnabled(boolean seedEnabled) {
             this.seedEnabled = seedEnabled;
+        }
+
+        public boolean isSeedSampleCourseware() {
+            return seedSampleCourseware;
+        }
+
+        public void setSeedSampleCourseware(boolean seedSampleCourseware) {
+            this.seedSampleCourseware = seedSampleCourseware;
         }
     }
 }

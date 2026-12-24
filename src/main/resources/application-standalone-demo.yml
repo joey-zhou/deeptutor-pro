@@ -1,0 +1,32 @@
+# Standalone zero-dependency demo profile:
+#   docker run -p 8080:8080 -e SPRING_PROFILES_ACTIVE=standalone-demo ghcr.io/joey-zhou/deeptutor-pro:latest
+# Uses embedded H2 (MySQL mode) and in-memory quota ledger — no external MySQL or Redis required.
+spring:
+  autoconfigure:
+    exclude:
+      - org.springframework.boot.data.redis.autoconfigure.DataRedisAutoConfiguration
+      - org.springframework.boot.data.redis.autoconfigure.DataRedisReactiveAutoConfiguration
+      - org.springframework.boot.data.redis.autoconfigure.DataRedisRepositoriesAutoConfiguration
+      - org.springframework.boot.data.redis.autoconfigure.health.DataRedisHealthContributorAutoConfiguration
+      - org.springframework.boot.data.redis.autoconfigure.health.DataRedisReactiveHealthContributorAutoConfiguration
+      - org.springframework.boot.data.redis.autoconfigure.observation.LettuceObservationAutoConfiguration
+  datasource:
+    url: jdbc:h2:mem:deeptutor_demo;MODE=MySQL;DB_CLOSE_DELAY=-1;DATABASE_TO_LOWER=TRUE
+    username: sa
+    password: ""
+    driver-class-name: org.h2.Driver
+  flyway:
+    enabled: true
+    locations: classpath:db/migration
+    baseline-on-migrate: true
+
+deeptutor:
+  storage:
+    courseware-dir: ${DEEPTUTOR_COURSEWARE_DIR:./data/courseware-demo}
+  upstream:
+    enabled: false
+  safety:
+    use-redis-counter: false
+  demo:
+    seed-enabled: true
+    seed-sample-courseware: true

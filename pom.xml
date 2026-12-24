@@ -13,7 +13,7 @@
 
     <groupId>io.github.joeyzhou</groupId>
     <artifactId>deeptutor-pro</artifactId>
-    <version>0.4.0</version>
+    <version>0.4.1</version>
     <packaging>jar</packaging>
 
     <name>deeptutor-pro</name>
@@ -125,7 +125,7 @@
         <dependency>
             <groupId>com.h2database</groupId>
             <artifactId>h2</artifactId>
-            <scope>test</scope>
+            <scope>runtime</scope>
         </dependency>
     </dependencies>
 

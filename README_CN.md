@@ -12,7 +12,7 @@
 [![Spring Boot](https://img.shields.io/badge/Spring%20Boot-4.2-6DB33F.svg)](https://spring.io/projects/spring-boot)
 [![Spring AI](https://img.shields.io/badge/Spring%20AI-2.1-6DB33F.svg)](https://spring.io/projects/spring-ai)
 [![Vue](https://img.shields.io/badge/Vue-3.5-4FC08D.svg)](https://vuejs.org/)
-[![Status](https://img.shields.io/badge/Status-v0.4.0%20已发布-brightgreen.svg)](#路线图)
+[![Status](https://img.shields.io/badge/Status-v0.4.1%20已发布-brightgreen.svg)](#路线图)
 
 <br />
 
@@ -28,7 +28,7 @@
 
 但当**学校、教培机构、职业考证团队与企业内训部门**希望将其规模化落地给成百上千名学员使用时，会遇到五个显著的工程与教务断层：
 
-| 维度 | 上游 `HKUDS/DeepTutor` (v1.7.5) | `deeptutor-pro`（机构级服务端） |
+| 维度 | 上游 `HKUDS/DeepTutor` (v1.7.7) | `deeptutor-pro`（机构级服务端） |
 | :--- | :--- | :--- |
 | **组织与教务层级** | 个人学习空间或扁平目录隔离（`data/users/<uid>/`） | **四层教务体系**：`机构 -> 班级 -> 讲师 -> 学员 / 家长`，基于 **MySQL 8.4 + Redis 7.4** 高并发强隔离 |
 | **教材分发与班级学情** | 学员各自维护个人笔记与学习图谱 | 讲师统一上传教材/题库**一键下发全班**、全班薄弱知识点热力雷达、纯 Apache-2.0 `PDFBox` **原页 BBox 高亮讲题** |
@@ -90,7 +90,19 @@ flowchart LR
 
 ---
 
-## 快速开始（Docker Compose）
+## 快速开始
+
+### 单容器 10 秒零依赖体验（免装 MySQL / Redis）
+
+启用 `standalone-demo` Profile（内嵌 H2 内存库 + 内存配额账本 + 自动内置演示教材），一行命令立即体验三栏 PDF 原页高亮与语音私教演示：
+
+```bash
+docker run -p 8080:8080 -e SPRING_PROFILES_ACTIVE=standalone-demo ghcr.io/joey-zhou/deeptutor-pro:latest
+```
+
+启动后访问 `http://localhost:8080`，一键切换任意演示角色（机构编码 `demo-academy`，密码 `demo1234`），在学员工作区试问 `"How do I find the parabola vertex and axis of symmetry?"` 即可直跳教材第 2 页并高亮对应公式区域。
+
+### 完整部署（Docker Compose）
 
 > **说明**：全仓依赖均来自公开 Maven Central 与 npm 仓库，单仓 100% 独立自包含、`git clone` 后即可一键构建运行。首次启动会自动注入演示机构与四层教务角色（机构编码 `demo-academy`，密码 `demo1234`）。
 
@@ -133,6 +145,7 @@ docker compose -f docker-compose.ghcr.yml -f docker-compose.upstream.yml up -d
 - [x] **服务端真·全双工音频流与可插拔云端 ASR/TTS（`v0.2`）**：`/ws/voice` 16kHz PCM 二进制实时上行、讲解期连续人声声学自动打断、带预录与上限保护的 WAV 缓冲、可插拔 OpenAI 兼容云端语音网关（兼容 OpenAI、阿里百炼、本地 Whisper/Kokoro 等）及前端 `AudioContext` 硬件级秒停播报（未配 Key 自动回退浏览器语音）。
 - [x] **教材随堂测验与 SM-2 错题复练闭环（`v0.3`）**：讲师基于已上传 PDF 一键生成绑定原页 BBox 坐标的随堂小测，学员分屏作答并一键跳回教材原文高亮区，错题自动反哺班级热力雷达、5 类错因诊断与 SM-2 间隔重复复习卡片（全程强制走未成年防沉迷闸门）。
 - [x] **上游 DeepTutor v1.7.x 真实协议桥接与 CSV 批量花名册导入（`v0.4`）**：使用 JDK 25 原生 WebSocket 对接上游 `HKUDS/DeepTutor` v1.7.x Turn Protocol v2.0（`/ws`）并在讲师台实时探测 `/health/ready` 与 `/api/system/runtime`；新增中英双语表头 / UTF-8 BOM CSV 批量导入，一次完成学员建档、入班与家长自动绑定（防跨机构及防覆写非学员角色）。
+- [x] **零依赖 `standalone-demo` 单容器体验模式（`v0.4.1`）**：新增内嵌 H2（MySQL 兼容模式）+ 免 Redis 内存配额 + 内置双页示例教材 PDF，一行 `docker run` 即可 10 秒体验三栏 PDF 高亮与语音演示，并同步对齐上游 `HKUDS/DeepTutor` `v1.7.7` 兼容性。
 - [ ] **后续规划（`v0.5`）**：原生 WebRTC 媒体传输通道、跨机构 OIDC/SSO 单点登录，以及可选轻量教学专精 ONNX 权重支持。
 
 ---

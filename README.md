@@ -12,7 +12,7 @@
 [![Spring Boot](https://img.shields.io/badge/Spring%20Boot-4.2-6DB33F.svg)](https://spring.io/projects/spring-boot)
 [![Spring AI](https://img.shields.io/badge/Spring%20AI-2.1-6DB33F.svg)](https://spring.io/projects/spring-ai)
 [![Vue](https://img.shields.io/badge/Vue-3.5-4FC08D.svg)](https://vuejs.org/)
-[![Status](https://img.shields.io/badge/Status-v0.4.0%20Released-brightgreen.svg)](#roadmap)
+[![Status](https://img.shields.io/badge/Status-v0.4.1%20Released-brightgreen.svg)](#roadmap)
 
 <br />
 
@@ -28,7 +28,7 @@
 
 While DeepTutor excels for individual learners and small self-hosted groups, **schools, training institutions, exam-prep teams, and corporate L&D departments** face distinct production gaps when operating at scale:
 
-| Dimension | Upstream `HKUDS/DeepTutor` (v1.7.5) | `deeptutor-pro` (Institutional Server) |
+| Dimension | Upstream `HKUDS/DeepTutor` (v1.7.7) | `deeptutor-pro` (Institutional Server) |
 | :--- | :--- | :--- |
 | **Organization Hierarchy** | Individual workspace or flat `data/users/<uid>/` directory isolation | **4-tier academic hierarchy**: `Institution -> Class -> Instructor -> Student / Guardian` backed by **MySQL 8.4 + Redis 7.4** |
 | **Courseware & Analytics** | Per-user personal notebooks and memory graphs | Instructor-managed **central textbook/exam distribution**, class-wide knowledge gap radar, and **PDF original-page BBox highlight** (pure Apache-2.0 `PDFBox`) |
@@ -90,7 +90,19 @@ See [docs/ARCHITECTURE.md](./docs/ARCHITECTURE.md) for tenant schema boundaries,
 
 ---
 
-## Quick Start (Docker Compose)
+## Quick Start
+
+### 10-Second Single-Container Demo (No MySQL / Redis Required)
+
+Try the 3-column PDF highlight workspace, full-duplex voice demo, and minor safety guard immediately using embedded H2, an in-memory quota ledger, and a built-in sample textbook:
+
+```bash
+docker run -p 8080:8080 -e SPRING_PROFILES_ACTIVE=standalone-demo ghcr.io/joey-zhou/deeptutor-pro:latest
+```
+
+Open `http://localhost:8080`, click any seeded demo role (`demo-academy`, password `demo1234`), and try asking `"How do I find the parabola vertex and axis of symmetry?"` to jump straight to page 2 with bounding-box highlighting.
+
+### Production / Full Stack (Docker Compose)
 
 > **Note**: All backend and frontend dependencies are resolved directly from public Maven Central / npmjs registries—100% self-contained and ready to build and run right after `git clone`. Demo roles (instructor, adult/minor student, guardian, institution admin) are seeded automatically on first boot.
 
@@ -133,6 +145,7 @@ Open `http://localhost:8080` and pick any seeded demo role (`demo-academy`, pass
 - [x] **Server-Side Binary PCM & Pluggable Cloud ASR/TTS (`v0.2`)**: Real 16kHz PCM binary streaming over `/ws/voice`, sustained-speech acoustic barge-in gate, bounded pre-roll WAV buffering, pluggable OpenAI-compatible ASR/TTS provider (`Whisper` / `TTS` / DashScope / local compatible gateways) with browser `AudioContext` instant-cut playback and zero-config browser fallback.
 - [x] **PDF-Grounded Class Quizzes & SM-2 Spaced Repetition (`v0.3`)**: One-click textbook-to-quiz generation pinned to exact `PDFBox` page & BBox coordinates, student side-by-side quiz & wrong-answer passage jump, automatic classroom radar & error-diagnosis feedback, and SM-2 spaced repetition review cards under `MinorSafetyGuard`.
 - [x] **Upstream DeepTutor v1.7.x Protocol v2.0 Bridge & Batch CSV Roster Onboarding (`v0.4`)**: Native JDK 25 WebSocket client speaking `HKUDS/DeepTutor` v1.7.x Turn Protocol v2.0 (`/ws` `start_turn` + live `/health/ready` & `/api/system/runtime` probe in Instructor Console), plus UTF-8 BOM / RFC-4180 CSV batch onboarding (students + classroom enrollment + guardian auto-linking with role-overwrite protection).
+- [x] **Zero-Dependency `standalone-demo` Profile (`v0.4.1`)**: Embedded H2 (MySQL mode), Redis-free in-memory quota enforcement, and auto-seeded sample textbook PDF for 10-second single-container demos, alongside `HKUDS/DeepTutor` `v1.7.7` compatibility alignment.
 - [ ] **Upcoming (`v0.5`)**: Native WebRTC media transport option, multi-institution OIDC/SSO federation, and optional lightweight pedagogical ONNX model weights.
 
 ---
