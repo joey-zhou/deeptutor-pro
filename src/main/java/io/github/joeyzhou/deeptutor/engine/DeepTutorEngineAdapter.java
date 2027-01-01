@@ -28,7 +28,7 @@ import java.util.concurrent.CompletionStage;
 import java.util.concurrent.TimeUnit;
 
 /**
- * 松耦合上游 HKUDS/DeepTutor（v1.7.x）多协议桥接适配器：
+ * 松耦合上游 HKUDS/DeepTutor（v1.7.x / v1.8.0）多协议桥接适配器：
  * 优先使用 JDK 25 原生 WebSocket 客户端对接上游 Canonical Turn Protocol v2.0（/ws），
  * 兼容自定义 HTTP /api/v1/solve 网关，并在上游未启用或异常时返回 empty 触发本地 Spring AI 兜底。
  */
@@ -250,7 +250,7 @@ public class DeepTutorEngineAdapter {
     }
 
     /**
-     * 严格遵循 HKUDS/DeepTutor v1.7.x TurnRequest（extra="forbid"）字段白名单构造 start_turn 指令。
+     * 严格遵循 HKUDS/DeepTutor v1.7.x / v1.8.0 TurnRequest（extra="forbid"）字段白名单构造 start_turn 指令。
      */
     static Map<String, Object> buildStartTurnPayload(
             String workspaceId,

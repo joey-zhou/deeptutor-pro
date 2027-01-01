@@ -102,5 +102,10 @@ deeptutor:
     app-secret: ${WECHAT_MINIAPP_APP_SECRET:}
     mch-id: ${WECHAT_PAY_MCH_ID:}
     notify-secret: ${WECHAT_PAY_NOTIFY_SECRET:change-me-wechat-notify-secret}
+  context:
+    max-context-tokens: ${DEEPTUTOR_CONTEXT_MAX_TOKENS:4096}
+    system-prompt-reserve-tokens: ${DEEPTUTOR_CONTEXT_SYSTEM_RESERVE:320}
+    keep-recent-turns: ${DEEPTUTOR_CONTEXT_KEEP_RECENT_TURNS:4}
+    compact-suggest-ratio: ${DEEPTUTOR_CONTEXT_SUGGEST_RATIO:0.75}
   demo:
     seed-enabled: ${DEEPTUTOR_DEMO_SEED_ENABLED:true}

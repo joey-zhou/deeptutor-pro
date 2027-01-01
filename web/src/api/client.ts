@@ -122,6 +122,86 @@ export interface SafetyStatusView {
   inCurfew: boolean
 }
 
+export interface ContextBudgetView {
+  maxContextTokens: number
+  systemReserveTokens: number
+  summaryTokens: number
+  activeTurnTokens: number
+  totalUsedTokens: number
+  remainingTokens: number
+  utilizationRatio: number
+  activeTurnCount: number
+  compactedTurnCount: number
+  keepRecentTurns: number
+  shouldCompact: boolean
+  latestSummary: string
+  totalTokensSaved: number
+}
+
+export interface CompactionResultView {
+  compacted: boolean
+  compactionId: number | null
+  compactedTurnCount: number
+  keptRecentTurns: number
+  tokensBefore: number
+  tokensAfter: number
+  tokensSaved: number
+  summaryText: string
+  budgetStatus: ContextBudgetView
+}
+
+export interface ProviderPreset {
+  providerType: string
+  label: string
+  region: string
+  defaultBaseUrl: string
+  defaultModel: string
+  description: string
+}
+
+export interface ProviderConnectionView {
+  id: number
+  institutionId: number
+  name: string
+  providerType: string
+  region: string
+  baseUrl: string
+  hasApiKey: boolean
+  apiKeyPreview: string
+  defaultModel: string
+  purpose: string
+  isDefault: boolean
+  enabled: boolean
+  timeoutSeconds: number
+  lastCheckStatus: string
+  lastCheckLatencyMs: number | null
+  lastCheckMessage: string
+  lastCheckedAt: string
+}
+
+export interface ConnectivityCheckResult {
+  id: number
+  endpoint: string
+  status: string
+  httpStatus: number
+  latencyMs: number
+  modelCount: number
+  message: string
+  checkedAt: string
+}
+
+export interface CoursewareDeleteResult {
+  coursewareId: number
+  title: string
+  deletedIndexRecords: number
+  deletedBoxes: number
+  detachedClassrooms: number
+  deletedQuizzes: number
+  deletedFile: boolean
+  remainingInstitutionChunks: number
+  rebuildRequired: boolean
+}
+
 export interface TutorAskResponse {
   turnId: number
   classroomId: number
@@ -134,6 +214,7 @@ export interface TutorAskResponse {
   tokensUsed: number
   costCents: number
   safetyStatus: SafetyDecision
+  contextBudget?: ContextBudgetView
 }
 
 export interface TutorTurnView {
@@ -240,10 +321,13 @@ export interface VoiceCapabilities {
 export interface QuizQuestionView {
   id: number
   seq: number
+  questionType: 'single_choice' | 'multiple_select'
   topicName: string
   prompt: string
   options: string[]
   correctIndex: number | null
+  correctIndices: number[] | null
+  allowPartialCredit: boolean
   hintText: string
   citation: TutorCitation
 }
@@ -262,10 +346,15 @@ export interface QuizDetailView {
 export interface GradedQuestionResult {
   questionId: number
   seq: number
+  questionType: 'single_choice' | 'multiple_select'
   topicName: string
   selectedIndex: number
+  selectedIndices: number[]
   correctIndex: number
+  correctIndices: number[]
   correct: boolean
+  scoreRatio: number
+  gradeStatus: 'FULL' | 'PARTIAL' | 'WRONG'
   hintText: string
   explanation: string
   citation: TutorCitation
@@ -276,6 +365,7 @@ export interface QuizSubmitResult {
   quizId: number
   totalCount: number
   correctCount: number
+  earnedPoints: number
   scorePercent: number
   dueReviewCount: number
   results: GradedQuestionResult[]
@@ -286,6 +376,7 @@ export interface ReviewCardView {
   classroomId: number
   coursewareId: number
   questionId: number
+  questionType: 'single_choice' | 'multiple_select'
   topicName: string
   prompt: string
   options: string[]
@@ -301,8 +392,12 @@ export interface ReviewCardView {
 
 export interface ReviewSubmitResult {
   cardId: number
+  questionType: 'single_choice' | 'multiple_select'
   correct: boolean
+  scoreRatio: number
+  gradeStatus: 'FULL' | 'PARTIAL' | 'WRONG'
   correctIndex: number
+  correctIndices: number[]
   hintText: string
   explanation: string
   repetitions: number
@@ -425,6 +520,10 @@ export const api = {
       method: 'POST',
       body: JSON.stringify({ classroomId }),
     }),
+  deleteCourseware: (coursewareId: number) =>
+    request<CoursewareDeleteResult>(`/api/courseware/${coursewareId}`, {
+      method: 'DELETE',
+    }),
   fetchPdfBytes: async (coursewareId: number, classroomId?: number): Promise<Uint8Array> => {
     const token = getStoredToken()
     const query = classroomId ? `?classroomId=${classroomId}` : ''
@@ -446,7 +545,60 @@ export const api = {
     const q = coursewareId ? `&coursewareId=${coursewareId}` : ''
     return request<TutorTurnView[]>(`/api/tutor/history?classroomId=${classroomId}${q}`)
   },
+  getContextStatus: (classroomId: number, coursewareId?: number | null) => {
+    const q = coursewareId ? `&coursewareId=${coursewareId}` : ''
+    return request<ContextBudgetView>(`/api/tutor/context-status?classroomId=${classroomId}${q}`)
+  },
+  compactTutorSession: (classroomId: number, coursewareId?: number | null, keepRecentTurns?: number) =>
+    request<CompactionResultView>('/api/tutor/compact', {
+      method: 'POST',
+      body: JSON.stringify({ classroomId, coursewareId, keepRecentTurns }),
+    }),
   getUpstreamStatus: () => request<UpstreamStatusView>('/api/tutor/upstream-status'),
+
+  listProviderPresets: () => request<ProviderPreset[]>('/api/providers/presets'),
+  listProviders: () => request<ProviderConnectionView[]>('/api/providers'),
+  createProvider: (payload: {
+    name: string
+    providerType: string
+    region?: string
+    baseUrl: string
+    apiKey?: string
+    defaultModel: string
+    purpose?: string
+    isDefault?: boolean
+    enabled?: boolean
+    timeoutSeconds?: number
+  }) =>
+    request<ProviderConnectionView>('/api/providers', {
+      method: 'POST',
+      body: JSON.stringify(payload),
+    }),
+  updateProvider: (
+    id: number,
+    payload: {
+      name?: string
+      providerType?: string
+      region?: string
+      baseUrl?: string
+      apiKey?: string | null
+      defaultModel?: string
+      purpose?: string
+      isDefault?: boolean
+      enabled?: boolean
+      timeoutSeconds?: number
+    }
+  ) =>
+    request<ProviderConnectionView>(`/api/providers/${id}`, {
+      method: 'PUT',
+      body: JSON.stringify(payload),
+    }),
+  setDefaultProvider: (id: number) =>
+    request<ProviderConnectionView>(`/api/providers/${id}/default`, { method: 'POST' }),
+  checkProvider: (id: number) =>
+    request<ConnectivityCheckResult>(`/api/providers/${id}/check`, { method: 'POST' }),
+  deleteProvider: (id: number) =>
+    request<null>(`/api/providers/${id}`, { method: 'DELETE' }),
 
   getSafetyStatus: (studentId?: number, classroomId?: number) => {
     const params = new URLSearchParams()
@@ -479,24 +631,38 @@ export const api = {
     request<GuardianWeeklyReport>(`/api/analytics/guardian/weekly-report/${studentId}`),
   getVoiceCapabilities: () => request<VoiceCapabilities>('/api/voice/capabilities'),
 
-  generateQuiz: (classroomId: number, coursewareId: number, questionCount = 3, title?: string) =>
+  generateQuiz: (
+    classroomId: number,
+    coursewareId: number,
+    questionCount = 3,
+    title?: string,
+    includeMultipleSelect = false
+  ) =>
     request<QuizDetailView>('/api/quiz/generate', {
       method: 'POST',
-      body: JSON.stringify({ classroomId, coursewareId, questionCount, title }),
+      body: JSON.stringify({ classroomId, coursewareId, questionCount, title, includeMultipleSelect }),
     }),
   listClassroomQuizzes: (classroomId: number) =>
     request<QuizDetailView[]>(`/api/quiz/classroom/${classroomId}`),
-  submitQuiz: (quizId: number, answers: Array<{ questionId: number; selectedIndex: number }>) =>
+  submitQuiz: (
+    quizId: number,
+    answers: Array<{ questionId: number; selectedIndex?: number; selectedIndices?: number[] }>
+  ) =>
     request<QuizSubmitResult>(`/api/quiz/${quizId}/submit`, {
       method: 'POST',
       body: JSON.stringify({ answers }),
     }),
   listDueReviews: (classroomId: number) =>
     request<ReviewCardView[]>(`/api/quiz/reviews/due?classroomId=${classroomId}`),
-  submitReviewCard: (cardId: number, selectedIndex: number, confident = true) =>
+  submitReviewCard: (
+    cardId: number,
+    selectedIndex: number | undefined,
+    confident = true,
+    selectedIndices?: number[]
+  ) =>
     request<ReviewSubmitResult>(`/api/quiz/reviews/${cardId}/submit`, {
       method: 'POST',
-      body: JSON.stringify({ selectedIndex, confident }),
+      body: JSON.stringify({ selectedIndex, selectedIndices, confident }),
     }),
 }
 

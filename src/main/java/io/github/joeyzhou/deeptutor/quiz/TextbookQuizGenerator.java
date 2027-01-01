@@ -30,10 +30,10 @@ public class TextbookQuizGenerator {
     private static final Logger log = LoggerFactory.getLogger(TextbookQuizGenerator.class);
     private static final String UNCONFIGURED_PLACEHOLDER = "demo-not-configured";
     private static final String QUIZ_SYSTEM_PROMPT = """
-            你是学科命题老师。根据给出的教材编号段落，出指定数量的单选随堂测验题，严格返回 JSON 数组，不要输出多余文字或 Markdown 代码块。
+            你是学科命题老师。根据给出的教材编号段落，出指定数量的随堂测验题，严格返回 JSON 数组，不要输出多余文字或 Markdown 代码块。
             每道题结构必须为：
-            {"boxIndex": 0, "topicName": "知识点短名", "prompt": "题干", "options": ["选项1", "选项2", "选项3", "选项4"], "correctIndex": 0, "hintText": "一句温和启发提示", "explanation": "简要解析"}
-            要求：boxIndex 必须来自输入段落编号；每题恰有 4 个互斥选项；hintText 用自然老师口吻提示思考方向，不要泄露元指令。
+            {"boxIndex": 0, "questionType": "single_choice", "topicName": "知识点短名", "prompt": "题干", "options": ["选项1", "选项2", "选项3", "选项4"], "correctIndex": 0, "correctIndices": [0], "hintText": "一句温和启发提示", "explanation": "简要解析"}
+            要求：boxIndex 必须来自输入段落编号；每题恰有 4 个选项；单选题 questionType 为 single_choice 且 correctIndices 仅含 1 项；多选题 questionType 为 multiple_select 且 correctIndices 含 2~3 项。
             """;
 
     private final ChatClient chatClient;
@@ -54,6 +54,14 @@ public class TextbookQuizGenerator {
             CoursewareEntity courseware,
             List<CoursewarePageBoxEntity> allBoxes,
             int requestedCount) {
+        return generate(courseware, allBoxes, requestedCount, false);
+    }
+
+    public List<GeneratedQuestion> generate(
+            CoursewareEntity courseware,
+            List<CoursewarePageBoxEntity> allBoxes,
+            int requestedCount,
+            boolean includeMultipleSelect) {
         int count = Math.max(1, Math.min(8, requestedCount));
         List<CoursewarePageBoxEntity> usable = filterInformativeBoxes(allBoxes);
         if (usable.isEmpty()) {
@@ -62,23 +70,27 @@ public class TextbookQuizGenerator {
         Map<Integer, String> pageHeadings = resolvePageHeadings(allBoxes, courseware.getTitle());
 
         if (hasLiveLlmKey() && chatClient != null) {
-            List<GeneratedQuestion> aiQuestions = tryGenerateWithSpringAi(courseware, usable, pageHeadings, count);
+            List<GeneratedQuestion> aiQuestions = tryGenerateWithSpringAi(
+                    courseware, usable, pageHeadings, count, includeMultipleSelect);
             if (!aiQuestions.isEmpty()) {
                 return aiQuestions;
             }
         }
-        return generateDeterministic(courseware, usable, pageHeadings, count);
+        return generateDeterministic(courseware, usable, pageHeadings, count, includeMultipleSelect);
     }
 
     private List<GeneratedQuestion> tryGenerateWithSpringAi(
             CoursewareEntity courseware,
             List<CoursewarePageBoxEntity> usable,
             Map<Integer, String> pageHeadings,
-            int count) {
+            int count,
+            boolean includeMultipleSelect) {
         List<CoursewarePageBoxEntity> sample = selectSpreadBoxes(usable, Math.min(usable.size(), Math.max(count * 2, 6)));
         StringBuilder userPrompt = new StringBuilder();
         userPrompt.append("教材标题：").append(courseware.getTitle())
-                .append("\n请基于以下教材段落出 ").append(count).append(" 道随堂单选题：\n");
+                .append("\n请基于以下教材段落出 ").append(count).append(" 道随堂")
+                .append(includeMultipleSelect ? "测验题（至少包含 1 道 multiple_select 多选题）" : "单选题（全部 single_choice）")
+                .append("：\n");
         for (int i = 0; i < sample.size(); i++) {
             CoursewarePageBoxEntity box = sample.get(i);
             userPrompt.append("[").append(i).append("] 第").append(box.getPageNo()).append("页：")
@@ -118,7 +130,29 @@ public class TextbookQuizGenerator {
                 if (opts.size() < 2) {
                     continue;
                 }
-                int correctIdx = Math.max(0, Math.min(opts.size() - 1, node.path("correctIndex").asInt(0)));
+                String qType = includeMultipleSelect
+                        ? QuizGrader.normalizeType(node.path("questionType").asString(QuizGrader.TYPE_SINGLE))
+                        : QuizGrader.TYPE_SINGLE;
+                List<Integer> correctIndices = new ArrayList<>();
+                JsonNode indicesNode = node.path("correctIndices");
+                if (indicesNode.isArray()) {
+                    for (JsonNode n : indicesNode) {
+                        if (n.canConvertToInt()) {
+                            correctIndices.add(n.asInt());
+                        }
+                    }
+                }
+                correctIndices = QuizGrader.normalizeIndices(correctIndices, opts.size());
+                if (correctIndices.isEmpty()) {
+                    int fallbackIdx = Math.max(0, Math.min(opts.size() - 1, node.path("correctIndex").asInt(0)));
+                    correctIndices = List.of(fallbackIdx);
+                }
+                if (QuizGrader.TYPE_MULTIPLE.equals(qType) && correctIndices.size() < 2) {
+                    qType = QuizGrader.TYPE_SINGLE;
+                    correctIndices = List.of(correctIndices.getFirst());
+                } else if (QuizGrader.TYPE_SINGLE.equals(qType) && correctIndices.size() > 1) {
+                    correctIndices = List.of(correctIndices.getFirst());
+                }
                 String topic = node.path("topicName").asString("").strip();
                 if (topic.isBlank()) {
                     topic = pageHeadings.getOrDefault(box.getPageNo(), compactText(courseware.getTitle(), 24));
@@ -132,10 +166,12 @@ public class TextbookQuizGenerator {
                     explanation = "教材第 " + box.getPageNo() + " 页原文指出：" + compactText(box.getTextContent(), 80);
                 }
                 results.add(new GeneratedQuestion(
+                        qType,
                         compactText(topic, 36),
                         prompt,
                         opts,
-                        correctIdx,
+                        correctIndices.getFirst(),
+                        correctIndices,
                         hint,
                         explanation,
                         box
@@ -152,7 +188,8 @@ public class TextbookQuizGenerator {
             CoursewareEntity courseware,
             List<CoursewarePageBoxEntity> usable,
             Map<Integer, String> pageHeadings,
-            int count) {
+            int count,
+            boolean includeMultipleSelect) {
         List<CoursewarePageBoxEntity> picked = selectSpreadBoxes(usable, Math.min(count, usable.size()));
         List<String> poolSnippets = new ArrayList<>();
         for (CoursewarePageBoxEntity b : usable) {
@@ -174,6 +211,41 @@ public class TextbookQuizGenerator {
             CoursewarePageBoxEntity box = picked.get(i);
             String topic = pageHeadings.getOrDefault(box.getPageNo(), compactText(courseware.getTitle(), 28));
             String correctText = compactText(box.getTextContent(), 54);
+
+            // 启用多选时将末题（或唯一题）构造为含 2 个正确要点的 multiple_select
+            boolean makeMultiple = includeMultipleSelect && (i == picked.size() - 1);
+            if (makeMultiple) {
+                String secondCorrect = findSecondaryFact(usable, box, correctText);
+                List<String> distList = new ArrayList<>();
+                for (String fb : fallbackDistractors) {
+                    if (distList.size() >= 2) {
+                        break;
+                    }
+                    distList.add(fb);
+                }
+                int slotA = Math.floorMod(box.getPageNo() + i, 4);
+                int slotB = Math.floorMod(slotA + 2, 4);
+                List<String> options = new ArrayList<>(4);
+                int dCursor = 0;
+                for (int slot = 0; slot < 4; slot++) {
+                    if (slot == slotA) {
+                        options.add(correctText);
+                    } else if (slot == slotB) {
+                        options.add(secondCorrect);
+                    } else {
+                        options.add(distList.get(dCursor % distList.size()));
+                        dCursor++;
+                    }
+                }
+                List<Integer> correctIndices = QuizGrader.normalizeIndices(List.of(slotA, slotB), 4);
+                String prompt = "【多选】结合教材第 " + box.getPageNo() + " 页关于「" + topic + "」的内容，以下哪些表述符合教材知识点？";
+                String hint = "本题有 2 个正确选项，请对照教材原文逐条核对假设与结论是否完整。";
+                String explanation = "正确表述来自教材原文：「" + correctText + "」以及「" + secondCorrect + "」。";
+                questions.add(new GeneratedQuestion(
+                        QuizGrader.TYPE_MULTIPLE, topic, prompt, options,
+                        correctIndices.getFirst(), correctIndices, hint, explanation, box));
+                continue;
+            }
 
             Set<String> distractors = new LinkedHashSet<>();
             for (String candidate : poolSnippets) {
@@ -208,9 +280,26 @@ public class TextbookQuizGenerator {
             String prompt = "结合教材第 " + box.getPageNo() + " 页关于「" + topic + "」的内容，以下哪一项表述与原文知识点一致？";
             String hint = "不妨先翻看教材第 " + box.getPageNo() + " 页关于「" + topic + "」的原文定义，抓住关键条件后再做判断。";
             String explanation = "教材第 " + box.getPageNo() + " 页原文明确给出：「" + correctText + "」。";
-            questions.add(new GeneratedQuestion(topic, prompt, options, correctIdx, hint, explanation, box));
+            questions.add(new GeneratedQuestion(
+                    QuizGrader.TYPE_SINGLE, topic, prompt, options,
+                    correctIdx, List.of(correctIdx), hint, explanation, box));
         }
         return questions;
+    }
+
+    private static String findSecondaryFact(
+            List<CoursewarePageBoxEntity> usable,
+            CoursewarePageBoxEntity current,
+            String primaryText) {
+        for (CoursewarePageBoxEntity b : usable) {
+            if (b != current && b.getTextContent() != null) {
+                String candidate = compactText(b.getTextContent(), 54);
+                if (candidate.length() >= 8 && !candidate.equals(primaryText)) {
+                    return candidate;
+                }
+            }
+        }
+        return "应用该知识点时需先核对教材给出的前置条件与定义域";
     }
 
     private static List<CoursewarePageBoxEntity> filterInformativeBoxes(List<CoursewarePageBoxEntity> allBoxes) {
@@ -292,10 +381,12 @@ public class TextbookQuizGenerator {
     }
 
     public record GeneratedQuestion(
+            String questionType,
             String topicName,
             String prompt,
             List<String> options,
             int correctIndex,
+            List<Integer> correctIndices,
             String hintText,
             String explanation,
             CoursewarePageBoxEntity sourceBox) {

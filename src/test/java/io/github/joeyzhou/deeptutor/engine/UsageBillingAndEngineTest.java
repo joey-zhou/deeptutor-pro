@@ -15,6 +15,8 @@ import io.github.joeyzhou.deeptutor.common.BizException;
 import io.github.joeyzhou.deeptutor.common.DeepTutorProperties;
 import io.github.joeyzhou.deeptutor.common.PasswordHashUtil;
 import io.github.joeyzhou.deeptutor.courseware.CoursewareService;
+import io.github.joeyzhou.deeptutor.provider.ProviderConnectionService;
+import io.github.joeyzhou.deeptutor.provider.ProviderPresets;
 import io.github.joeyzhou.deeptutor.safety.MinorSafetyGuard;
 import org.apache.pdfbox.pdmodel.PDDocument;
 import org.apache.pdfbox.pdmodel.PDPage;
@@ -62,6 +64,8 @@ class UsageBillingAndEngineTest {
     private UsageBillingService usageBillingService;
     @Autowired
     private TutorService tutorService;
+    @Autowired
+    private ProviderConnectionService providerService;
 
     @Test
     void verifiesBillingPrecisionUpstreamAdapterAndFullTutorLoop() throws IOException {
@@ -195,6 +199,114 @@ class UsageBillingAndEngineTest {
                     assertThat(biz.getStatus()).isEqualTo(HttpStatus.TOO_MANY_REQUESTS);
                     assertThat(biz.getCode()).isEqualTo("MINOR_DAILY_QUOTA_EXCEEDED");
                 });
+    }
+
+    @Test
+    void managesReusableProviderPoolAndCompactsSessionContext() throws IOException {
+        // 1. 国内/国际端点 URL 规范化与密钥脱敏
+        assertThat(ProviderPresets.resolveOpenAiEndpoint("https://api.siliconflow.cn/v1/", "/v1/models"))
+                .isEqualTo("https://api.siliconflow.cn/v1/models");
+        assertThat(ProviderPresets.resolveOpenAiEndpoint("https://api.openai.com", "/models"))
+                .isEqualTo("https://api.openai.com/v1/models");
+        assertThat(ProviderPresets.maskApiKey("sk-1234567890abcdef")).isEqualTo("sk-****cdef");
+
+        HttpServer mockProvider = HttpServer.create(new InetSocketAddress(0), 0);
+        mockProvider.createContext("/v1/models", exchange -> {
+            byte[] body = "{\"data\":[{\"id\":\"Qwen/Qwen2.5-72B-Instruct\"},{\"id\":\"deepseek-chat\"}]}"
+                    .getBytes(StandardCharsets.UTF_8);
+            exchange.getResponseHeaders().add("Content-Type", "application/json");
+            exchange.sendResponseHeaders(200, body.length);
+            try (OutputStream os = exchange.getResponseBody()) {
+                os.write(body);
+            }
+        });
+        mockProvider.createContext("/v1/chat/completions", exchange -> {
+            byte[] body = "{\"choices\":[{\"message\":{\"content\":\"请先观察顶点式里的 h 和 k 代表什么位置？\"}}],\"usage\":{\"prompt_tokens\":45,\"completion_tokens\":22}}"
+                    .getBytes(StandardCharsets.UTF_8);
+            exchange.getResponseHeaders().add("Content-Type", "application/json");
+            exchange.sendResponseHeaders(200, body.length);
+            try (OutputStream os = exchange.getResponseBody()) {
+                os.write(body);
+            }
+        });
+        mockProvider.start();
+
+        InstitutionEntity instA = createInstitution("prov-inst-a");
+        InstitutionEntity instB = createInstitution("prov-inst-b");
+        AuthUser adminA = createUser(instA.getId(), "prov_admin_a", RoleType.INSTITUTION_ADMIN, AudienceType.AUDIENCE_ADULT);
+        AuthUser adminB = createUser(instB.getId(), "prov_admin_b", RoleType.INSTITUTION_ADMIN, AudienceType.AUDIENCE_ADULT);
+        AuthUser studentA = createUser(instA.getId(), "prov_stu_a", RoleType.STUDENT, AudienceType.AUDIENCE_ADULT);
+        ClassroomEntity classA = academicService.createClassroom(adminA, "连接池测试班", "数学");
+        academicService.joinByInviteCode(studentA, classA.getInviteCode());
+        CoursewareService.CoursewareView cw = coursewareService.uploadPdf(
+                adminA, "抛物线基础", "para.pdf", buildTwoPagePdf(), classA.getId());
+
+        try {
+            String mockBase = "http://127.0.0.1:" + mockProvider.getAddress().getPort() + "/v1";
+            ProviderConnectionService.ProviderConnectionView cn = providerService.createConnection(
+                    adminA,
+                    new ProviderConnectionService.CreateProviderRequest(
+                            "SiliconFlow 国内测试", "SILICONFLOW_CN", "CN", mockBase,
+                            "sk-cn-secret-123456", "Qwen/Qwen2.5-72B-Instruct", "CHAT", true, true, 5));
+            assertThat(cn.hasApiKey()).isTrue();
+            assertThat(cn.apiKeyPreview()).doesNotContain("secret");
+            assertThat(cn.region()).isEqualTo("CN");
+            assertThat(cn.isDefault()).isTrue();
+
+            // 连通性校验：返回 2 个模型并记录延迟
+            ProviderConnectionService.ConnectivityCheckResult check = providerService.checkConnectivity(adminA, cn.id());
+            assertThat(check.status()).isEqualTo("OK");
+            assertThat(check.modelCount()).isEqualTo(2);
+
+            // 跨机构严禁操作连接池
+            assertThatThrownBy(() -> providerService.checkConnectivity(adminB, cn.id()))
+                    .isInstanceOf(BizException.class)
+                    .extracting(ex -> ((BizException) ex).getCode())
+                    .isEqualTo("CROSS_INSTITUTION_DENIED");
+
+            // 切换同用途默认连接保证唯一默认
+            ProviderConnectionService.ProviderConnectionView intl = providerService.createConnection(
+                    adminA,
+                    new ProviderConnectionService.CreateProviderRequest(
+                            "SiliconFlow 国际", "SILICONFLOW_INTL", "GLOBAL",
+                            "https://api.siliconflow.com/v1", "sk-intl-987654321",
+                            "Qwen/Qwen2.5-72B-Instruct", "CHAT", false, true, 5));
+            providerService.setDefault(adminA, intl.id());
+            assertThat(providerService.listConnections(adminA))
+                    .filteredOn(ProviderConnectionService.ProviderConnectionView::isDefault)
+                    .extracting(ProviderConnectionService.ProviderConnectionView::id)
+                    .containsExactly(intl.id());
+
+            // 切回本地 mock 连接，验证问答直接复用默认 CHAT 连接
+            providerService.setDefault(adminA, cn.id());
+            TutorService.TutorAskResponse viaProvider = tutorService.ask(
+                    studentA, classA.getId(), cw.id(), "What is the parabola vertex?");
+            assertThat(viaProvider.engineMode()).isEqualTo("PROVIDER_CN");
+            assertThat(viaProvider.contextBudget()).isNotNull();
+
+            // 2. 共享上下文预算与按需会话压缩：未超保留阈值跳过；多轮长对话压缩后显著省 Token 并保留摘要与最近 N 轮
+            TutorService.CompactionResultView skip = tutorService.compactSession(studentA, classA.getId(), cw.id(), 4);
+            assertThat(skip.compacted()).isFalse();
+
+            for (int i = 0; i < 6; i++) {
+                tutorService.ask(studentA, classA.getId(), cw.id(),
+                        "Round " + i + " please explain parabola discriminant vertex axis of symmetry step by step?");
+            }
+            TutorService.CompactionResultView compacted = tutorService.compactSession(studentA, classA.getId(), cw.id(), 2);
+            assertThat(compacted.compacted()).isTrue();
+            assertThat(compacted.compactedTurnCount()).isEqualTo(5);
+            assertThat(compacted.keptRecentTurns()).isEqualTo(2);
+            assertThat(compacted.tokensAfter()).isLessThan(compacted.tokensBefore());
+            assertThat(compacted.tokensSaved()).isGreaterThan(0);
+            assertThat(compacted.summaryText()).contains("阶段学习摘要").contains("P.");
+
+            SessionContextBudgeter.BudgetSnapshot statusAfter = tutorService.getContextBudget(studentA, classA.getId(), cw.id());
+            assertThat(statusAfter.activeTurnCount()).isEqualTo(2);
+            assertThat(statusAfter.compactedTurnCount()).isEqualTo(5);
+            assertThat(statusAfter.totalTokensSaved()).isEqualTo(compacted.tokensSaved());
+        } finally {
+            mockProvider.stop(0);
+        }
     }
 
     private byte[] buildTwoPagePdf() throws IOException {

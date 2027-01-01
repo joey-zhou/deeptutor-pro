@@ -14,7 +14,10 @@ public class QuizQuestionEntity {
     private String topicName;
     private String prompt;
     private String optionsJson;
+    private String questionType;
     private Integer correctIndex;
+    private String correctIndicesJson;
+    private Boolean allowPartialCredit;
     private String hintText;
     private String explanation;
     private Long sourceBoxId;
@@ -73,12 +76,36 @@ public class QuizQuestionEntity {
         this.optionsJson = optionsJson;
     }
 
+    public String getQuestionType() {
+        return questionType;
+    }
+
+    public void setQuestionType(String questionType) {
+        this.questionType = questionType;
+    }
+
     public Integer getCorrectIndex() {
         return correctIndex;
     }
 
     public void setCorrectIndex(Integer correctIndex) {
         this.correctIndex = correctIndex;
+    }
+
+    public String getCorrectIndicesJson() {
+        return correctIndicesJson;
+    }
+
+    public void setCorrectIndicesJson(String correctIndicesJson) {
+        this.correctIndicesJson = correctIndicesJson;
+    }
+
+    public Boolean getAllowPartialCredit() {
+        return allowPartialCredit;
+    }
+
+    public void setAllowPartialCredit(Boolean allowPartialCredit) {
+        this.allowPartialCredit = allowPartialCredit;
     }
 
     public String getHintText() {

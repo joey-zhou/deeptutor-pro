@@ -53,6 +53,21 @@ public class CoursewareStorageService {
         }
     }
 
+    public boolean deletePdf(String relativePath) {
+        if (relativePath == null || relativePath.isBlank() || "pending".equals(relativePath)) {
+            return false;
+        }
+        try {
+            Path resolved = baseDir.resolve(relativePath).normalize();
+            if (!resolved.startsWith(baseDir)) {
+                throw BizException.badRequest("INVALID_STORAGE_PATH", "非法文件路径");
+            }
+            return Files.deleteIfExists(resolved);
+        } catch (IOException ex) {
+            throw new IllegalStateException("Failed to delete courseware PDF", ex);
+        }
+    }
+
     public String sha256(byte[] content) {
         try {
             MessageDigest md = MessageDigest.getInstance("SHA-256");

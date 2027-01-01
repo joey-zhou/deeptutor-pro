@@ -12,7 +12,7 @@
 [![Spring Boot](https://img.shields.io/badge/Spring%20Boot-4.2-6DB33F.svg)](https://spring.io/projects/spring-boot)
 [![Spring AI](https://img.shields.io/badge/Spring%20AI-2.1-6DB33F.svg)](https://spring.io/projects/spring-ai)
 [![Vue](https://img.shields.io/badge/Vue-3.5-4FC08D.svg)](https://vuejs.org/)
-[![Status](https://img.shields.io/badge/Status-v0.4.1%20Released-brightgreen.svg)](#roadmap)
+[![Status](https://img.shields.io/badge/Status-v0.5.0%20Released-brightgreen.svg)](#roadmap)
 
 <br />
 
@@ -24,11 +24,11 @@
 
 ## Why `deeptutor-pro`?
 
-[`HKUDS/DeepTutor`](https://github.com/HKUDS/DeepTutor) (v1.7.x) is an outstanding agent-native personalized learning platform featuring multi-workspace study flows, 3-tier inspectable learner memory graphs, optional directory-based multi-user isolation (`auth.enabled=true` via `data/users/<uid>/`), and pluggable STT/TTS voice I/O.
+[`HKUDS/DeepTutor`](https://github.com/HKUDS/DeepTutor) (v1.7.x / v1.8.0) is an outstanding agent-native personalized learning platform featuring multi-workspace study flows, 3-tier inspectable learner memory graphs, optional directory-based multi-user isolation (`auth.enabled=true` via `data/users/<uid>/`), and pluggable STT/TTS voice I/O.
 
 While DeepTutor excels for individual learners and small self-hosted groups, **schools, training institutions, exam-prep teams, and corporate L&D departments** face distinct production gaps when operating at scale:
 
-| Dimension | Upstream `HKUDS/DeepTutor` (v1.7.7) | `deeptutor-pro` (Institutional Server) |
+| Dimension | Upstream `HKUDS/DeepTutor` (v1.8.0) | `deeptutor-pro` (Institutional Server) |
 | :--- | :--- | :--- |
 | **Organization Hierarchy** | Individual workspace or flat `data/users/<uid>/` directory isolation | **4-tier academic hierarchy**: `Institution -> Class -> Instructor -> Student / Guardian` backed by **MySQL 8.4 + Redis 7.4** |
 | **Courseware & Analytics** | Per-user personal notebooks and memory graphs | Instructor-managed **central textbook/exam distribution**, class-wide knowledge gap radar, and **PDF original-page BBox highlight** (pure Apache-2.0 `PDFBox`) |
@@ -146,7 +146,12 @@ Open `http://localhost:8080` and pick any seeded demo role (`demo-academy`, pass
 - [x] **PDF-Grounded Class Quizzes & SM-2 Spaced Repetition (`v0.3`)**: One-click textbook-to-quiz generation pinned to exact `PDFBox` page & BBox coordinates, student side-by-side quiz & wrong-answer passage jump, automatic classroom radar & error-diagnosis feedback, and SM-2 spaced repetition review cards under `MinorSafetyGuard`.
 - [x] **Upstream DeepTutor v1.7.x Protocol v2.0 Bridge & Batch CSV Roster Onboarding (`v0.4`)**: Native JDK 25 WebSocket client speaking `HKUDS/DeepTutor` v1.7.x Turn Protocol v2.0 (`/ws` `start_turn` + live `/health/ready` & `/api/system/runtime` probe in Instructor Console), plus UTF-8 BOM / RFC-4180 CSV batch onboarding (students + classroom enrollment + guardian auto-linking with role-overwrite protection).
 - [x] **Zero-Dependency `standalone-demo` Profile (`v0.4.1`)**: Embedded H2 (MySQL mode), Redis-free in-memory quota enforcement, and auto-seeded sample textbook PDF for 10-second single-container demos, alongside `HKUDS/DeepTutor` `v1.7.7` compatibility alignment.
-- [ ] **Upcoming (`v0.5`)**: Native WebRTC media transport option, multi-institution OIDC/SSO federation, and optional lightweight pedagogical ONNX model weights.
+- [x] **DeepTutor `v1.8.0` Alignment, Provider Pool, Session Compaction, Multi-Select Quizzes & Incremental Index Cleanup (`v0.5.0`)**:
+  - Reusable institution-scoped LLM Provider Connection pool with explicit `baseUrl` and CN/global presets (`SiliconFlow .cn / .com`, `DeepSeek`, `DashScope`, `OpenAI`, custom gateways) plus live `/models` connectivity checks (`#4061`).
+  - Shared context Token budget tracker and on-demand session compaction preserving system instructions, structured learning summaries, and the latest N turns with token-saving stats (`v1.8.0`).
+  - `multiple_select` quiz generation/grading (full, partial without wrong picks, and strict zero-on-wrong rules) with interactive multi-select UI and SM-2 review cards (`#3600`).
+  - Per-document chunk/vector index tracking (`LocalChunkIndexer`) and incremental single-document deletion without full-index rebuilds (`#3395`).
+- [ ] **Upcoming (`v0.6`)**: Native WebRTC media transport option, multi-institution OIDC/SSO federation, and optional lightweight pedagogical ONNX model weights.
 
 ---
 

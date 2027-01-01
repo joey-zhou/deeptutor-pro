@@ -7,12 +7,21 @@ import io.github.joeyzhou.deeptutor.academic.ClassMemberEntity;
 import io.github.joeyzhou.deeptutor.academic.ClassMemberMapper;
 import io.github.joeyzhou.deeptutor.academic.RoleType;
 import io.github.joeyzhou.deeptutor.common.BizException;
+import io.github.joeyzhou.deeptutor.quiz.QuizAttemptEntity;
+import io.github.joeyzhou.deeptutor.quiz.QuizAttemptMapper;
+import io.github.joeyzhou.deeptutor.quiz.QuizEntity;
+import io.github.joeyzhou.deeptutor.quiz.QuizMapper;
+import io.github.joeyzhou.deeptutor.quiz.QuizQuestionEntity;
+import io.github.joeyzhou.deeptutor.quiz.QuizQuestionMapper;
+import io.github.joeyzhou.deeptutor.quiz.ReviewCardEntity;
+import io.github.joeyzhou.deeptutor.quiz.ReviewCardMapper;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
 import java.io.IOException;
 import java.nio.charset.StandardCharsets;
 import java.util.Collections;
+import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.function.Function;
@@ -23,8 +32,13 @@ public class CoursewareService {
 
     private final CoursewareMapper coursewareMapper;
     private final CoursewarePageBoxMapper pageBoxMapper;
+    private final CoursewareChunkIndexMapper chunkIndexMapper;
     private final ClassroomCoursewareMapper classroomCoursewareMapper;
     private final ClassMemberMapper classMemberMapper;
+    private final QuizMapper quizMapper;
+    private final QuizQuestionMapper quizQuestionMapper;
+    private final QuizAttemptMapper quizAttemptMapper;
+    private final ReviewCardMapper reviewCardMapper;
     private final AcademicAccessGuard accessGuard;
     private final PdfBoxCoordinateExtractor extractor;
     private final CoursewareStorageService storageService;
@@ -33,16 +47,26 @@ public class CoursewareService {
     public CoursewareService(
             CoursewareMapper coursewareMapper,
             CoursewarePageBoxMapper pageBoxMapper,
+            CoursewareChunkIndexMapper chunkIndexMapper,
             ClassroomCoursewareMapper classroomCoursewareMapper,
             ClassMemberMapper classMemberMapper,
+            QuizMapper quizMapper,
+            QuizQuestionMapper quizQuestionMapper,
+            QuizAttemptMapper quizAttemptMapper,
+            ReviewCardMapper reviewCardMapper,
             AcademicAccessGuard accessGuard,
             PdfBoxCoordinateExtractor extractor,
             CoursewareStorageService storageService,
             CoursewareCitationRetriever retriever) {
         this.coursewareMapper = coursewareMapper;
         this.pageBoxMapper = pageBoxMapper;
+        this.chunkIndexMapper = chunkIndexMapper;
         this.classroomCoursewareMapper = classroomCoursewareMapper;
         this.classMemberMapper = classMemberMapper;
+        this.quizMapper = quizMapper;
+        this.quizQuestionMapper = quizQuestionMapper;
+        this.quizAttemptMapper = quizAttemptMapper;
+        this.reviewCardMapper = reviewCardMapper;
         this.accessGuard = accessGuard;
         this.extractor = extractor;
         this.storageService = storageService;
@@ -102,6 +126,19 @@ public class CoursewareService {
             boxEntity.setNormW(box.normW());
             boxEntity.setNormH(box.normH());
             pageBoxMapper.insert(boxEntity);
+
+            // 同步写入单文档分片向量索引记录，便于删除时按文档精准增量清理
+            LocalChunkIndexer.ChunkIndexData indexData = LocalChunkIndexer.build(box.textContent());
+            CoursewareChunkIndexEntity idx = new CoursewareChunkIndexEntity();
+            idx.setInstitutionId(actor.institutionId());
+            idx.setCoursewareId(entity.getId());
+            idx.setPageBoxId(boxEntity.getId());
+            idx.setPageNo(box.pageNo());
+            idx.setTokenFingerprint(indexData.tokenFingerprint());
+            idx.setEmbeddingJson(indexData.embeddingJson());
+            idx.setEmbeddingModel(indexData.embeddingModel());
+            idx.setVectorDim(indexData.vectorDim());
+            chunkIndexMapper.insert(idx);
         }
 
         if (classroomId != null) {
@@ -129,6 +166,93 @@ public class CoursewareService {
         pub.setPublishedBy(actor.userId());
         classroomCoursewareMapper.insert(pub);
         return pub;
+    }
+
+    /**
+     * 单文档精准增量清理：仅移除该教材关联的分片向量索引、页面 BBox、下发关系、关联测验与 PDF 文件，
+     * 绝不影响同机构其他教材索引，无需触发全库重建。
+     */
+    @Transactional
+    public CoursewareDeleteResult deleteCourseware(AuthUser actor, Long coursewareId) {
+        accessGuard.requireInstructorOrAdmin(actor);
+        CoursewareEntity courseware = requireCoursewareInInstitution(actor, coursewareId);
+
+        int deletedIndexRecords = chunkIndexMapper.delete(new LambdaQueryWrapper<CoursewareChunkIndexEntity>()
+                .eq(CoursewareChunkIndexEntity::getInstitutionId, actor.institutionId())
+                .eq(CoursewareChunkIndexEntity::getCoursewareId, coursewareId));
+
+        int deletedBoxes = pageBoxMapper.delete(new LambdaQueryWrapper<CoursewarePageBoxEntity>()
+                .eq(CoursewarePageBoxEntity::getInstitutionId, actor.institutionId())
+                .eq(CoursewarePageBoxEntity::getCoursewareId, coursewareId));
+
+        int detachedClassrooms = classroomCoursewareMapper.delete(
+                new LambdaQueryWrapper<ClassroomCoursewareEntity>()
+                        .eq(ClassroomCoursewareEntity::getInstitutionId, actor.institutionId())
+                        .eq(ClassroomCoursewareEntity::getCoursewareId, coursewareId));
+
+        int deletedQuizzes = deleteQuizzesByCourseware(actor.institutionId(), coursewareId);
+
+        coursewareMapper.deleteById(coursewareId);
+        boolean deletedFile = storageService.deletePdf(courseware.getStoragePath());
+
+        Long remainingChunks = chunkIndexMapper.selectCount(new LambdaQueryWrapper<CoursewareChunkIndexEntity>()
+                .eq(CoursewareChunkIndexEntity::getInstitutionId, actor.institutionId()));
+
+        return new CoursewareDeleteResult(
+                coursewareId,
+                courseware.getTitle(),
+                deletedIndexRecords,
+                deletedBoxes,
+                detachedClassrooms,
+                deletedQuizzes,
+                deletedFile,
+                remainingChunks == null ? 0 : remainingChunks.intValue(),
+                false
+        );
+    }
+
+    public IndexStatsView getIndexStats(AuthUser actor) {
+        accessGuard.requireInstructorOrAdmin(actor);
+        List<CoursewareEntity> coursewares = coursewareMapper.selectList(new LambdaQueryWrapper<CoursewareEntity>()
+                .eq(CoursewareEntity::getInstitutionId, actor.institutionId())
+                .orderByDesc(CoursewareEntity::getId));
+        List<CoursewareChunkIndexEntity> chunks = chunkIndexMapper.selectList(
+                new LambdaQueryWrapper<CoursewareChunkIndexEntity>()
+                        .eq(CoursewareChunkIndexEntity::getInstitutionId, actor.institutionId()));
+        Map<Long, Integer> chunkCounts = new HashMap<>();
+        for (CoursewareChunkIndexEntity chunk : chunks) {
+            chunkCounts.merge(chunk.getCoursewareId(), 1, Integer::sum);
+        }
+        List<DocumentIndexStat> docs = coursewares.stream()
+                .map(cw -> new DocumentIndexStat(cw.getId(), cw.getTitle(), chunkCounts.getOrDefault(cw.getId(), 0)))
+                .toList();
+        return new IndexStatsView(coursewares.size(), chunks.size(), LocalChunkIndexer.MODEL_NAME, docs);
+    }
+
+    private int deleteQuizzesByCourseware(Long institutionId, Long coursewareId) {
+        List<QuizEntity> quizzes = quizMapper.selectList(new LambdaQueryWrapper<QuizEntity>()
+                .eq(QuizEntity::getInstitutionId, institutionId)
+                .eq(QuizEntity::getCoursewareId, coursewareId));
+        if (quizzes.isEmpty()) {
+            return 0;
+        }
+        List<Long> quizIds = quizzes.stream().map(QuizEntity::getId).toList();
+        List<QuizQuestionEntity> questions = quizQuestionMapper.selectList(
+                new LambdaQueryWrapper<QuizQuestionEntity>().in(QuizQuestionEntity::getQuizId, quizIds));
+        if (!questions.isEmpty()) {
+            List<Long> qIds = questions.stream().map(QuizQuestionEntity::getId).toList();
+            reviewCardMapper.delete(new LambdaQueryWrapper<ReviewCardEntity>()
+                    .eq(ReviewCardEntity::getInstitutionId, institutionId)
+                    .in(ReviewCardEntity::getQuestionId, qIds));
+            quizQuestionMapper.delete(new LambdaQueryWrapper<QuizQuestionEntity>()
+                    .in(QuizQuestionEntity::getQuizId, quizIds));
+        }
+        quizAttemptMapper.delete(new LambdaQueryWrapper<QuizAttemptEntity>()
+                .eq(QuizAttemptEntity::getInstitutionId, institutionId)
+                .in(QuizAttemptEntity::getQuizId, quizIds));
+        return quizMapper.delete(new LambdaQueryWrapper<QuizEntity>()
+                .eq(QuizEntity::getInstitutionId, institutionId)
+                .eq(QuizEntity::getCoursewareId, coursewareId));
     }
 
     public List<CoursewareView> listInstitutionCourseware(AuthUser actor) {
@@ -297,5 +421,27 @@ public class CoursewareService {
     }
 
     public record PdfDownload(String fileName, byte[] content) {
+    }
+
+    public record CoursewareDeleteResult(
+            Long coursewareId,
+            String title,
+            int deletedIndexRecords,
+            int deletedBoxes,
+            int detachedClassrooms,
+            int deletedQuizzes,
+            boolean deletedFile,
+            int remainingInstitutionChunks,
+            boolean rebuildRequired) {
+    }
+
+    public record DocumentIndexStat(Long coursewareId, String title, int indexedChunkCount) {
+    }
+
+    public record IndexStatsView(
+            int coursewareCount,
+            int totalIndexedChunks,
+            String embeddingModel,
+            List<DocumentIndexStat> documents) {
     }
 }

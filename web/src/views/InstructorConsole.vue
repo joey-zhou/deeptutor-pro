@@ -42,6 +42,9 @@
       </a-card>
 
       <a-card title="教材上传与一键下发" :bordered="false" class="panel-card">
+        <template #extra>
+          <a-checkbox v-model:checked="includeMultipleSelect">生成测验含多选题</a-checkbox>
+        </template>
         <div class="upload-bar">
           <a-input v-model:value="uploadTitle" placeholder="教材标题（留空则取文件名）" style="max-width: 240px" />
           <a-select
@@ -95,6 +98,14 @@
                 >
                   生成测验
                 </a-button>
+                <a-popconfirm
+                  title="仅清理该教材的分片索引与关联数据，不影响其他教材。确认删除？"
+                  ok-text="删除"
+                  cancel-text="取消"
+                  @confirm="handleDeleteCourseware(record.id)"
+                >
+                  <a-button size="small" type="link" danger>删除</a-button>
+                </a-popconfirm>
               </a-space>
             </template>
           </template>
@@ -121,6 +132,8 @@
           </div>
         </div>
       </a-card>
+
+      <ProviderPoolCard />
     </div>
 
     <!-- 右列：全班薄弱知识点热力雷达 + 未成年防沉迷策略 -->
@@ -212,6 +225,7 @@
 import { computed, onMounted, reactive, ref } from 'vue'
 import { message } from 'ant-design-vue'
 import KnowledgeRadarChart from '../components/KnowledgeRadarChart.vue'
+import ProviderPoolCard from '../components/ProviderPoolCard.vue'
 import {
   api,
   ClassroomRadarView,
@@ -249,6 +263,7 @@ const selectedFile = ref<File | null>(null)
 const uploading = ref(false)
 const savingPolicy = ref(false)
 const generatingQuizForId = ref<number | null>(null)
+const includeMultipleSelect = ref(true)
 
 const policyForm = reactive({
   dailyLimitMinutes: 90,
@@ -272,7 +287,7 @@ const coursewareColumns = [
   { title: '教材名称', dataIndex: 'title', key: 'title' },
   { title: '解析结构', key: 'boxes' },
   { title: '下发状态', key: 'published' },
-  { title: '操作', key: 'action', width: 175 },
+  { title: '操作', key: 'action', width: 220 },
 ]
 
 function isPublishedToSelected(cw: CoursewareView) {
@@ -388,13 +403,31 @@ async function handleGenerateQuiz(coursewareId: number) {
   if (!selectedClassroomId.value) return
   generatingQuizForId.value = coursewareId
   try {
-    const quiz = await api.generateQuiz(selectedClassroomId.value, coursewareId, 3)
+    const quiz = await api.generateQuiz(
+      selectedClassroomId.value,
+      coursewareId,
+      3,
+      undefined,
+      includeMultipleSelect.value
+    )
     message.success(`已生成「${quiz.title}」（${quiz.questionCount} 题），学员端已可作答`)
     await refreshAll()
   } catch (err) {
     message.error(err instanceof Error ? err.message : '生成测验失败')
   } finally {
     generatingQuizForId.value = null
+  }
+}
+
+async function handleDeleteCourseware(coursewareId: number) {
+  try {
+    const res = await api.deleteCourseware(coursewareId)
+    message.success(
+      `已删除「${res.title}」，增量清理 ${res.deletedIndexRecords} 条分片索引，其余 ${res.remainingInstitutionChunks} 条保留无需重建`
+    )
+    await refreshAll()
+  } catch (err) {
+    message.error(err instanceof Error ? err.message : '删除失败')
   }
 }
 

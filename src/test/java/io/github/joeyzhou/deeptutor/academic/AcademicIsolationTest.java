@@ -3,6 +3,7 @@ package io.github.joeyzhou.deeptutor.academic;
 import io.github.joeyzhou.deeptutor.common.BizException;
 import io.github.joeyzhou.deeptutor.common.PasswordHashUtil;
 import io.github.joeyzhou.deeptutor.courseware.CoursewareService;
+import io.github.joeyzhou.deeptutor.quiz.QuizService;
 import org.apache.pdfbox.pdmodel.PDDocument;
 import org.apache.pdfbox.pdmodel.PDPage;
 import org.apache.pdfbox.pdmodel.PDPageContentStream;
@@ -38,6 +39,8 @@ class AcademicIsolationTest {
     private AcademicAccessGuard accessGuard;
     @Autowired
     private CoursewareService coursewareService;
+    @Autowired
+    private QuizService quizService;
     @Autowired
     private RosterImportService rosterImportService;
 
@@ -153,6 +156,32 @@ class AcademicIsolationTest {
                 .isInstanceOf(BizException.class)
                 .extracting(ex -> ((BizException) ex).getCode())
                 .isEqualTo("CROSS_INSTITUTION_DENIED");
+
+        // 单文档向量索引增量清理：上传第二份教材，给第一份生成测验；跨机构删文档被拦截；删第一份后第二份索引完好且无需全库重建
+        CoursewareService.CoursewareView cw2 = coursewareService.uploadPdf(
+                teacherA1, "三角函数讲义", "trig.pdf", minimalPdf("Sine and cosine unit circle"), classA1.getId());
+        quizService.generateForClassroom(teacherA1, classA1.getId(), cw.id(), "关联测验", 1);
+
+        CoursewareService.IndexStatsView beforeStats = coursewareService.getIndexStats(teacherA1);
+        int cw1Chunks = beforeStats.documents().stream()
+                .filter(d -> d.coursewareId().equals(cw.id())).findFirst().orElseThrow().indexedChunkCount();
+        int cw2Chunks = beforeStats.documents().stream()
+                .filter(d -> d.coursewareId().equals(cw2.id())).findFirst().orElseThrow().indexedChunkCount();
+        assertThat(cw1Chunks).isGreaterThan(0);
+        assertThat(cw2Chunks).isGreaterThan(0);
+
+        assertThatThrownBy(() -> coursewareService.deleteCourseware(adminB, cw.id()))
+                .isInstanceOf(BizException.class)
+                .extracting(ex -> ((BizException) ex).getCode())
+                .isEqualTo("CROSS_INSTITUTION_DENIED");
+
+        CoursewareService.CoursewareDeleteResult delRes = coursewareService.deleteCourseware(teacherA1, cw.id());
+        assertThat(delRes.deletedIndexRecords()).isEqualTo(cw1Chunks);
+        assertThat(delRes.deletedQuizzes()).isEqualTo(1);
+        assertThat(delRes.deletedFile()).isTrue();
+        assertThat(delRes.rebuildRequired()).isFalse();
+        assertThat(delRes.remainingInstitutionChunks()).isEqualTo(cw2Chunks);
+        assertThat(coursewareService.listPageBoxes(teacherA1, cw2.id(), classA1.getId(), null)).isNotEmpty();
     }
 
     private byte[] minimalPdf(String line) throws IOException {

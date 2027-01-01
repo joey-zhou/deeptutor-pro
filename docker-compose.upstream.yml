@@ -1,9 +1,9 @@
-# Optional sidecar overlay pairing deeptutor-pro with upstream HKUDS/DeepTutor (v1.7.x):
+# Optional sidecar overlay pairing deeptutor-pro with upstream HKUDS/DeepTutor (v1.7.x / v1.8.0):
 #   docker compose -f docker-compose.ghcr.yml -f docker-compose.upstream.yml up -d
 # Or with local source build:
 #   docker compose -f docker-compose.yml -f docker-compose.upstream.yml up -d --build
 #
-# DeepTutorEngineAdapter connects via HKUDS/DeepTutor v1.7.x Turn Protocol v2.0 (/ws)
+# DeepTutorEngineAdapter connects via HKUDS/DeepTutor v1.7.x / v1.8.0 Turn Protocol v2.0 (/ws)
 # and automatically falls back to native Spring AI 2.1 when upstream has no LLM configured yet.
 
 services:

@@ -1,5 +1,7 @@
 package io.github.joeyzhou.deeptutor.engine;
 
+import io.github.joeyzhou.deeptutor.provider.ProviderConnectionService;
+import io.github.joeyzhou.deeptutor.provider.ProviderPresets;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.ai.chat.client.ChatClient;
@@ -7,9 +9,17 @@ import org.springframework.ai.chat.metadata.Usage;
 import org.springframework.ai.chat.model.ChatResponse;
 import org.springframework.beans.factory.ObjectProvider;
 import org.springframework.beans.factory.annotation.Value;
+import org.springframework.http.MediaType;
+import org.springframework.http.client.SimpleClientHttpRequestFactory;
 import org.springframework.stereotype.Component;
+import org.springframework.web.client.RestClient;
+import tools.jackson.databind.JsonNode;
+import tools.jackson.databind.ObjectMapper;
 
+import java.time.Duration;
+import java.util.LinkedHashMap;
 import java.util.List;
+import java.util.Map;
 
 /**
  * 原生 Spring AI 2.1 苏格拉底启发式辅导引擎：
@@ -29,20 +39,40 @@ public class SpringAiSocraticEngine {
 
     private final ChatClient chatClient;
     private final String openAiApiKey;
+    private final ObjectMapper objectMapper;
 
     public SpringAiSocraticEngine(
             ObjectProvider<ChatClient.Builder> chatClientBuilderProvider,
+            ObjectMapper objectMapper,
             @Value("${spring.ai.openai.api-key:}") String openAiApiKey) {
         ChatClient.Builder builder = chatClientBuilderProvider.getIfAvailable();
         this.chatClient = builder == null ? null : builder.defaultSystem(SOCRATIC_SYSTEM_PROMPT).build();
+        this.objectMapper = objectMapper;
         this.openAiApiKey = openAiApiKey;
     }
 
     public EngineResult tutor(String question, List<TutorCitation> citations) {
+        return tutor(question, citations, "", null);
+    }
+
+    public EngineResult tutor(
+            String question,
+            List<TutorCitation> citations,
+            String conversationContext,
+            ProviderConnectionService.ResolvedProviderConfig providerOverride) {
         String topic = DeepTutorEngineAdapter.extractTopic(question, citations);
+        String userPrompt = buildGroundedPrompt(question, citations, conversationContext);
+
+        // 优先复用机构在连接池中配置的默认 CHAT Provider（解决国内/国际域名混用问题）
+        if (providerOverride != null) {
+            EngineResult customResult = tryCallOpenAiCompatible(providerOverride, userPrompt, topic, citations);
+            if (customResult != null) {
+                return customResult;
+            }
+        }
+
         if (hasLiveLlmKey() && chatClient != null) {
             try {
-                String userPrompt = buildGroundedPrompt(question, citations);
                 ChatResponse response = chatClient.prompt()
                         .user(userPrompt)
                         .call()
@@ -53,9 +83,9 @@ public class SpringAiSocraticEngine {
                     String answer = response.getResult().getOutput().getText().strip();
                     Usage usage = response.getMetadata() == null ? null : response.getMetadata().getUsage();
                     long promptTokens = usage != null && usage.getPromptTokens() != null
-                            ? usage.getPromptTokens() : DeepTutorEngineAdapter.estimateTokens(userPrompt);
+                            ? usage.getPromptTokens() : SessionContextBudgeter.estimateTokens(userPrompt);
                     long completionTokens = usage != null && usage.getCompletionTokens() != null
-                            ? usage.getCompletionTokens() : DeepTutorEngineAdapter.estimateTokens(answer);
+                            ? usage.getCompletionTokens() : SessionContextBudgeter.estimateTokens(answer);
                     return new EngineResult(
                             answer,
                             "SPRING_AI_SOCRATIC",
@@ -71,9 +101,8 @@ public class SpringAiSocraticEngine {
         }
 
         String fallbackAnswer = buildDeterministicSocraticReply(question, citations);
-        long promptTokens = DeepTutorEngineAdapter.estimateTokens(question)
-                + citations.stream().mapToLong(c -> DeepTutorEngineAdapter.estimateTokens(c.excerpt())).sum();
-        long completionTokens = DeepTutorEngineAdapter.estimateTokens(fallbackAnswer);
+        long promptTokens = SessionContextBudgeter.estimateTokens(userPrompt);
+        long completionTokens = SessionContextBudgeter.estimateTokens(fallbackAnswer);
         return new EngineResult(
                 fallbackAnswer,
                 "SPRING_AI_LOCAL_SOCRATIC",
@@ -84,14 +113,70 @@ public class SpringAiSocraticEngine {
         );
     }
 
+    private EngineResult tryCallOpenAiCompatible(
+            ProviderConnectionService.ResolvedProviderConfig config,
+            String userPrompt,
+            String topic,
+            List<TutorCitation> citations) {
+        String endpoint = ProviderPresets.resolveOpenAiEndpoint(config.baseUrl(), "/v1/chat/completions");
+        int timeoutSec = Math.max(3, Math.min(60, config.timeoutSeconds()));
+        SimpleClientHttpRequestFactory factory = new SimpleClientHttpRequestFactory();
+        factory.setConnectTimeout(Duration.ofSeconds(Math.min(5, timeoutSec)));
+        factory.setReadTimeout(Duration.ofSeconds(timeoutSec));
+        RestClient client = RestClient.builder().requestFactory(factory).build();
+
+        Map<String, Object> body = new LinkedHashMap<>();
+        body.put("model", config.defaultModel());
+        body.put("temperature", 0.4);
+        body.put("messages", List.of(
+                Map.of("role", "system", "content", SOCRATIC_SYSTEM_PROMPT),
+                Map.of("role", "user", "content", userPrompt)
+        ));
+
+        try {
+            String raw = client.post()
+                    .uri(endpoint)
+                    .contentType(MediaType.APPLICATION_JSON)
+                    .header("Authorization", "Bearer " + config.apiKey().strip())
+                    .body(body)
+                    .retrieve()
+                    .body(String.class);
+            if (raw == null || raw.isBlank()) {
+                return null;
+            }
+            JsonNode root = objectMapper.readTree(raw);
+            String answer = root.path("choices").path(0).path("message").path("content").asString("").strip();
+            if (answer.isBlank()) {
+                return null;
+            }
+            JsonNode usage = root.path("usage");
+            long promptTokens = usage.path("prompt_tokens").asLong(SessionContextBudgeter.estimateTokens(userPrompt));
+            long completionTokens = usage.path("completion_tokens").asLong(SessionContextBudgeter.estimateTokens(answer));
+            return new EngineResult(
+                    answer,
+                    "PROVIDER_" + config.region(),
+                    promptTokens,
+                    completionTokens,
+                    topic,
+                    citations
+            );
+        } catch (RuntimeException ex) {
+            log.warn("Configured provider '{}' ({}) failed, falling back: {}", config.name(), endpoint, ex.getMessage());
+            return null;
+        }
+    }
+
     private boolean hasLiveLlmKey() {
         return openAiApiKey != null
                 && !openAiApiKey.isBlank()
                 && !UNCONFIGURED_PLACEHOLDER.equalsIgnoreCase(openAiApiKey.trim());
     }
 
-    private String buildGroundedPrompt(String question, List<TutorCitation> citations) {
+    private String buildGroundedPrompt(String question, List<TutorCitation> citations, String conversationContext) {
         StringBuilder sb = new StringBuilder();
+        if (conversationContext != null && !conversationContext.isBlank()) {
+            sb.append(conversationContext.strip()).append("\n\n");
+        }
         sb.append("学生问题：").append(question).append("\n\n");
         if (!citations.isEmpty()) {
             sb.append("相关教材内容：\n");

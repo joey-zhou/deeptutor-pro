@@ -4,6 +4,7 @@ import com.baomidou.mybatisplus.annotation.IdType;
 import com.baomidou.mybatisplus.annotation.TableId;
 import com.baomidou.mybatisplus.annotation.TableName;
 
+import java.math.BigDecimal;
 import java.time.LocalDateTime;
 
 @TableName("dt_quiz_attempt")
@@ -17,6 +18,7 @@ public class QuizAttemptEntity {
     private Long studentId;
     private Integer totalCount;
     private Integer correctCount;
+    private BigDecimal earnedPoints;
     private Integer scorePercent;
     private String answersJson;
     private LocalDateTime createdAt;
@@ -75,6 +77,14 @@ public class QuizAttemptEntity {
 
     public void setCorrectCount(Integer correctCount) {
         this.correctCount = correctCount;
+    }
+
+    public BigDecimal getEarnedPoints() {
+        return earnedPoints;
+    }
+
+    public void setEarnedPoints(BigDecimal earnedPoints) {
+        this.earnedPoints = earnedPoints;
     }
 
     public Integer getScorePercent() {

@@ -10,8 +10,10 @@ import io.github.joeyzhou.deeptutor.courseware.CoursewareCitationRetriever;
 import io.github.joeyzhou.deeptutor.courseware.CoursewareEntity;
 import io.github.joeyzhou.deeptutor.courseware.CoursewarePageBoxEntity;
 import io.github.joeyzhou.deeptutor.courseware.CoursewareService;
+import io.github.joeyzhou.deeptutor.provider.ProviderConnectionService;
 import io.github.joeyzhou.deeptutor.safety.MinorSafetyGuard;
 import org.springframework.stereotype.Service;
+import org.springframework.transaction.annotation.Transactional;
 import org.springframework.web.servlet.mvc.method.annotation.SseEmitter;
 import tools.jackson.core.type.TypeReference;
 import tools.jackson.databind.ObjectMapper;
@@ -21,10 +23,12 @@ import java.math.BigDecimal;
 import java.time.Clock;
 import java.time.LocalDate;
 import java.time.LocalDateTime;
+import java.time.temporal.ChronoUnit;
 import java.util.ArrayList;
 import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.Optional;
 
 /**
  * 教学问答全链路编排服务：
@@ -42,6 +46,8 @@ public class TutorService {
     private final UsageBillingService usageBillingService;
     private final ErrorDiagnosisService errorDiagnosisService;
     private final TutorTurnMapper tutorTurnMapper;
+    private final SessionCompactionMapper compactionMapper;
+    private final ProviderConnectionService providerConnectionService;
     private final DeepTutorProperties properties;
     private final ObjectMapper objectMapper;
     private final Clock clock;
@@ -56,6 +62,8 @@ public class TutorService {
             UsageBillingService usageBillingService,
             ErrorDiagnosisService errorDiagnosisService,
             TutorTurnMapper tutorTurnMapper,
+            SessionCompactionMapper compactionMapper,
+            ProviderConnectionService providerConnectionService,
             DeepTutorProperties properties,
             ObjectMapper objectMapper,
             Clock clock) {
@@ -68,6 +76,8 @@ public class TutorService {
         this.usageBillingService = usageBillingService;
         this.errorDiagnosisService = errorDiagnosisService;
         this.tutorTurnMapper = tutorTurnMapper;
+        this.compactionMapper = compactionMapper;
+        this.providerConnectionService = providerConnectionService;
         this.properties = properties;
         this.objectMapper = objectMapper;
         this.clock = clock;
@@ -87,9 +97,18 @@ public class TutorService {
         // 未成年保护硬闸门：任何问答在触达推理引擎前必须通过日配额、宵禁与安全审查
         minorSafetyGuard.enforceBeforeStudy(actor, classroomId, question);
 
+        List<TutorTurnEntity> priorTurns = querySessionTurnsAsc(actor, classroomId, coursewareId);
+        SessionCompactionEntity latestCompaction = findLatestCompaction(actor, classroomId, coursewareId);
+        List<TutorTurnEntity> activeTurns = SessionContextBudgeter.filterActiveTurns(priorTurns, latestCompaction);
+        String conversationContext = SessionContextBudgeter.composeConversationContext(
+                latestCompaction == null ? "" : latestCompaction.getSummaryText(), activeTurns);
+        Optional<ProviderConnectionService.ResolvedProviderConfig> providerOverride =
+                providerConnectionService.resolveDefault(actor.institutionId(), "CHAT");
+
         List<TutorCitation> citations = resolveAuthorizedCitations(actor, classroomId, coursewareId, question);
         EngineResult result = deepTutorEngineAdapter.trySolve(actor, classroomId, question, citations)
-                .orElseGet(() -> socraticEngine.tutor(question, citations));
+                .orElseGet(() -> socraticEngine.tutor(
+                        question, citations, conversationContext, providerOverride.orElse(null)));
 
         int addedMinutes = Math.max(1, properties.getSafety().getMinutesPerTurn());
         BigDecimal safeVoice = voiceMinutes == null ? BigDecimal.ZERO : voiceMinutes.max(BigDecimal.ZERO);
@@ -130,6 +149,7 @@ public class TutorService {
                 actor.institutionId(), classroomId, actor.userId(), turn.getId(), result.detectedTopic(), question);
 
         MinorSafetyGuard.SafetyDecision afterSafety = minorSafetyGuard.evaluate(actor, classroomId, null);
+        SessionContextBudgeter.BudgetSnapshot contextBudget = getContextBudget(actor, classroomId, coursewareId);
         return new TutorAskResponse(
                 turn.getId(),
                 classroomId,
@@ -141,7 +161,91 @@ public class TutorService {
                 result.citations(),
                 result.promptTokens() + result.completionTokens(),
                 turnCost,
-                afterSafety
+                afterSafety,
+                contextBudget
+        );
+    }
+
+    public SessionContextBudgeter.BudgetSnapshot getContextBudget(
+            AuthUser actor, Long classroomId, Long coursewareId) {
+        accessGuard.requireClassroomAccess(actor, classroomId);
+        List<TutorTurnEntity> turns = querySessionTurnsAsc(actor, classroomId, coursewareId);
+        List<SessionCompactionEntity> compactions = querySessionCompactionsDesc(actor, classroomId, coursewareId);
+        SessionCompactionEntity latest = compactions.isEmpty() ? null : compactions.getFirst();
+        int totalSaved = compactions.stream()
+                .mapToInt(c -> c.getTokensSaved() == null ? 0 : c.getTokensSaved())
+                .sum();
+        DeepTutorProperties.Context ctx = properties.getContext();
+        return SessionContextBudgeter.measureBudget(
+                turns,
+                latest,
+                totalSaved,
+                ctx.getMaxContextTokens(),
+                ctx.getSystemPromptReserveTokens(),
+                ctx.getKeepRecentTurns(),
+                ctx.getCompactSuggestRatio()
+        );
+    }
+
+    /**
+     * 按需压缩当前学员会话：保留系统指令预算与最近 N 轮完整对话，将更早轮次写入结构化学习摘要。
+     */
+    @Transactional
+    public CompactionResultView compactSession(
+            AuthUser actor, Long classroomId, Long coursewareId, Integer requestedKeepRecent) {
+        accessGuard.requireClassroomAccess(actor, classroomId);
+        DeepTutorProperties.Context ctx = properties.getContext();
+        int keepRecent = requestedKeepRecent == null
+                ? ctx.getKeepRecentTurns()
+                : Math.max(1, Math.min(20, requestedKeepRecent));
+
+        List<TutorTurnEntity> turns = querySessionTurnsAsc(actor, classroomId, coursewareId);
+        List<SessionCompactionEntity> compactions = querySessionCompactionsDesc(actor, classroomId, coursewareId);
+        SessionCompactionEntity latest = compactions.isEmpty() ? null : compactions.getFirst();
+
+        SessionContextBudgeter.CompactionPlan plan = SessionContextBudgeter.planCompaction(
+                turns, latest, ctx.getSystemPromptReserveTokens(), keepRecent);
+        if (!plan.shouldApply()) {
+            SessionContextBudgeter.BudgetSnapshot current = getContextBudget(actor, classroomId, coursewareId);
+            return new CompactionResultView(
+                    false,
+                    null,
+                    0,
+                    keepRecent,
+                    plan.tokensBefore(),
+                    plan.tokensAfter(),
+                    0,
+                    current.latestSummary(),
+                    current
+            );
+        }
+
+        SessionCompactionEntity record = new SessionCompactionEntity();
+        record.setInstitutionId(actor.institutionId());
+        record.setClassroomId(classroomId);
+        record.setStudentId(actor.userId());
+        record.setCoursewareId(coursewareId);
+        record.setCompactedThroughTurnId(plan.compactedThroughTurnId());
+        record.setCompactedTurnCount(plan.compactedTurnCount());
+        record.setKeptRecentTurns(plan.keptRecentTurns());
+        record.setSummaryText(plan.summaryText());
+        record.setTokensBefore(plan.tokensBefore());
+        record.setTokensAfter(plan.tokensAfter());
+        record.setTokensSaved(plan.tokensSaved());
+        record.setCreatedAt(LocalDateTime.now(clock).truncatedTo(ChronoUnit.SECONDS));
+        compactionMapper.insert(record);
+
+        SessionContextBudgeter.BudgetSnapshot updated = getContextBudget(actor, classroomId, coursewareId);
+        return new CompactionResultView(
+                true,
+                record.getId(),
+                record.getCompactedTurnCount(),
+                record.getKeptRecentTurns(),
+                record.getTokensBefore(),
+                record.getTokensAfter(),
+                record.getTokensSaved(),
+                record.getSummaryText(),
+                updated
         );
     }
 
@@ -170,8 +274,7 @@ public class TutorService {
         return emitter;
     }
 
-    public List<TutorTurnView> listHistory(AuthUser actor, Long classroomId, Long coursewareId) {
-        accessGuard.requireClassroomAccess(actor, classroomId);
+    private List<TutorTurnEntity> querySessionTurnsAsc(AuthUser actor, Long classroomId, Long coursewareId) {
         LambdaQueryWrapper<TutorTurnEntity> wrapper = new LambdaQueryWrapper<TutorTurnEntity>()
                 .eq(TutorTurnEntity::getInstitutionId, actor.institutionId())
                 .eq(TutorTurnEntity::getClassroomId, classroomId)
@@ -180,7 +283,32 @@ public class TutorService {
         if (coursewareId != null) {
             wrapper.eq(TutorTurnEntity::getCoursewareId, coursewareId);
         }
-        return tutorTurnMapper.selectList(wrapper).stream()
+        return tutorTurnMapper.selectList(wrapper);
+    }
+
+    private List<SessionCompactionEntity> querySessionCompactionsDesc(
+            AuthUser actor, Long classroomId, Long coursewareId) {
+        LambdaQueryWrapper<SessionCompactionEntity> wrapper = new LambdaQueryWrapper<SessionCompactionEntity>()
+                .eq(SessionCompactionEntity::getInstitutionId, actor.institutionId())
+                .eq(SessionCompactionEntity::getClassroomId, classroomId)
+                .eq(SessionCompactionEntity::getStudentId, actor.userId())
+                .orderByDesc(SessionCompactionEntity::getId);
+        if (coursewareId != null) {
+            wrapper.eq(SessionCompactionEntity::getCoursewareId, coursewareId);
+        } else {
+            wrapper.isNull(SessionCompactionEntity::getCoursewareId);
+        }
+        return compactionMapper.selectList(wrapper);
+    }
+
+    private SessionCompactionEntity findLatestCompaction(AuthUser actor, Long classroomId, Long coursewareId) {
+        List<SessionCompactionEntity> list = querySessionCompactionsDesc(actor, classroomId, coursewareId);
+        return list.isEmpty() ? null : list.getFirst();
+    }
+
+    public List<TutorTurnView> listHistory(AuthUser actor, Long classroomId, Long coursewareId) {
+        accessGuard.requireClassroomAccess(actor, classroomId);
+        return querySessionTurnsAsc(actor, classroomId, coursewareId).stream()
                 .map(t -> new TutorTurnView(
                         t.getId(),
                         t.getClassroomId(),
@@ -247,7 +375,20 @@ public class TutorService {
             List<TutorCitation> citations,
             long tokensUsed,
             BigDecimal costCents,
-            MinorSafetyGuard.SafetyDecision safetyStatus) {
+            MinorSafetyGuard.SafetyDecision safetyStatus,
+            SessionContextBudgeter.BudgetSnapshot contextBudget) {
+    }
+
+    public record CompactionResultView(
+            boolean compacted,
+            Long compactionId,
+            int compactedTurnCount,
+            int keptRecentTurns,
+            int tokensBefore,
+            int tokensAfter,
+            int tokensSaved,
+            String summaryText,
+            SessionContextBudgeter.BudgetSnapshot budgetStatus) {
     }
 
     public record TutorTurnView(

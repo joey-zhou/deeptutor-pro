@@ -1,6 +1,7 @@
 package io.github.joeyzhou.deeptutor.voice;
 
 import io.github.joeyzhou.deeptutor.common.DeepTutorProperties;
+import io.github.joeyzhou.deeptutor.provider.ProviderPresets;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.beans.factory.annotation.Value;
@@ -169,13 +170,8 @@ public class OpenAiCompatibleSpeechProvider implements SpeechProvider {
     }
 
     static String resolveEndpoint(String baseUrl, String v1Path) {
-        String clean = (baseUrl == null || baseUrl.isBlank() ? "https://api.openai.com" : baseUrl.strip())
-                .replaceAll("/+$", "");
-        // 兼容用户填写已带 /v1 后缀的网关地址（如百炼 compatible-mode/v1）
-        if (clean.endsWith("/v1") && v1Path.startsWith("/v1/")) {
-            return clean + v1Path.substring(3);
-        }
-        return clean + v1Path;
+        String safeBase = (baseUrl == null || baseUrl.isBlank()) ? "https://api.openai.com" : baseUrl;
+        return ProviderPresets.resolveOpenAiEndpoint(safeBase, v1Path);
     }
 
     private static boolean hasUsableKey(String key) {

@@ -40,7 +40,9 @@
         <div v-if="submitResult" class="result-banner" :class="{ high: submitResult.scorePercent >= 80 }">
           <div>
             <strong>本次得分 {{ submitResult.scorePercent }} 分</strong>
-            <span>（答对 {{ submitResult.correctCount }} / {{ submitResult.totalCount }} 题）</span>
+            <span>
+              （{{ Number(submitResult.earnedPoints).toFixed(2) }} / {{ submitResult.totalCount }} 分，全对 {{ submitResult.correctCount }} 题）
+            </span>
           </div>
           <a-button size="small" @click="resetAttempt">再测一次</a-button>
         </div>
@@ -48,6 +50,9 @@
         <div v-for="q in activeQuiz.questions" :key="q.id" class="q-card">
           <div class="q-top">
             <span class="q-seq">第 {{ q.seq }} 题</span>
+            <span class="q-type" :class="{ multi: q.questionType === 'multiple_select' }">
+              {{ q.questionType === 'multiple_select' ? '多选' : '单选' }}
+            </span>
             <span class="q-topic">{{ q.topicName }}</span>
             <button type="button" class="loc-btn" @click="emitFocus(q.citation)">
               定位原文 P.{{ q.citation.pageNo }}
@@ -63,16 +68,20 @@
               class="option-btn"
               :class="optionClass(q.id, idx)"
               :disabled="Boolean(submitResult) || disabled"
-              @click="selectOption(q.id, idx)"
+              @click="selectOption(q, idx)"
             >
               <span class="opt-letter">{{ LETTERS[idx] || idx + 1 }}</span>
               <span class="opt-text">{{ opt }}</span>
             </button>
           </div>
 
-          <div v-if="gradedByQuestionId[q.id]" class="feedback-box" :class="gradedByQuestionId[q.id].correct ? 'ok' : 'wrong'">
+          <div
+            v-if="gradedByQuestionId[q.id]"
+            class="feedback-box"
+            :class="gradedByQuestionId[q.id].correct ? 'ok' : gradedByQuestionId[q.id].gradeStatus === 'PARTIAL' ? 'partial' : 'wrong'"
+          >
             <div class="feedback-title">
-              {{ gradedByQuestionId[q.id].correct ? '回答正确' : '再对照教材看看（已加入错题复练）' }}
+              {{ feedbackHeading(gradedByQuestionId[q.id]) }}
             </div>
             <div v-if="!gradedByQuestionId[q.id].correct" class="feedback-hint">
               {{ gradedByQuestionId[q.id].hintText }}
@@ -102,6 +111,9 @@
 
       <div v-for="card in dueReviews" :key="card.cardId" class="q-card">
         <div class="q-top">
+          <span class="q-type" :class="{ multi: card.questionType === 'multiple_select' }">
+            {{ card.questionType === 'multiple_select' ? '多选' : '单选' }}
+          </span>
           <span class="q-topic">{{ card.topicName }}</span>
           <span class="review-meta">累计错 {{ card.wrongCount }} 次 · 当前间隔 {{ card.intervalDays }} 天</span>
           <button type="button" class="loc-btn" @click="emitFocus(card.citation)">
@@ -116,9 +128,9 @@
             :key="`${card.cardId}-${idx}`"
             type="button"
             class="option-btn"
-            :class="{ selected: reviewSelections[card.cardId] === idx }"
+            :class="{ selected: isReviewSelected(card.cardId, idx) }"
             :disabled="disabled || reviewingCardId === card.cardId"
-            @click="reviewSelections[card.cardId] = idx"
+            @click="selectReviewOption(card, idx)"
           >
             <span class="opt-letter">{{ LETTERS[idx] || idx + 1 }}</span>
             <span class="opt-text">{{ opt }}</span>
@@ -131,7 +143,7 @@
             type="primary"
             size="small"
             :loading="reviewingCardId === card.cardId"
-            :disabled="disabled || reviewSelections[card.cardId] === undefined"
+            :disabled="disabled || (reviewSelections[card.cardId]?.length || 0) === 0"
             @click="handleSubmitReview(card)"
           >
             提交复练
@@ -163,6 +175,7 @@ import {
   ApiError,
   GradedQuestionResult,
   QuizDetailView,
+  QuizQuestionView,
   QuizSubmitResult,
   ReviewCardView,
   ReviewSubmitResult,
@@ -186,11 +199,11 @@ const emit = defineEmits<{
 
 const activeTab = ref<'quizzes' | 'reviews'>('quizzes')
 const selectedQuizId = ref<number | undefined>(undefined)
-const selections = reactive<Record<number, number>>({})
+const selections = reactive<Record<number, number[]>>({})
 const submitResult = ref<QuizSubmitResult | null>(null)
 const submitting = ref(false)
 
-const reviewSelections = reactive<Record<number, number>>({})
+const reviewSelections = reactive<Record<number, number[]>>({})
 const reviewConfident = reactive<Record<number, boolean>>({})
 const reviewFeedback = reactive<Record<number, ReviewSubmitResult>>({})
 const reviewingCardId = ref<number | null>(null)
@@ -205,7 +218,7 @@ const activeQuiz = computed(() =>
 
 const answeredCount = computed(() => {
   if (!activeQuiz.value) return 0
-  return activeQuiz.value.questions.filter((q) => selections[q.id] !== undefined).length
+  return activeQuiz.value.questions.filter((q) => (selections[q.id]?.length || 0) > 0).length
 })
 
 const gradedByQuestionId = computed(() => {
@@ -240,19 +253,59 @@ function resetAttempt() {
   }
 }
 
-function selectOption(questionId: number, idx: number) {
-  selections[questionId] = idx
+function selectOption(q: QuizQuestionView, idx: number) {
+  if (q.questionType === 'multiple_select') {
+    const cur = [...(selections[q.id] || [])]
+    const pos = cur.indexOf(idx)
+    if (pos >= 0) {
+      cur.splice(pos, 1)
+    } else {
+      cur.push(idx)
+    }
+    selections[q.id] = cur.sort((a, b) => a - b)
+  } else {
+    selections[q.id] = [idx]
+  }
+}
+
+function isReviewSelected(cardId: number, idx: number) {
+  return (reviewSelections[cardId] || []).includes(idx)
+}
+
+function selectReviewOption(card: ReviewCardView, idx: number) {
+  if (card.questionType === 'multiple_select') {
+    const cur = [...(reviewSelections[card.cardId] || [])]
+    const pos = cur.indexOf(idx)
+    if (pos >= 0) {
+      cur.splice(pos, 1)
+    } else {
+      cur.push(idx)
+    }
+    reviewSelections[card.cardId] = cur.sort((a, b) => a - b)
+  } else {
+    reviewSelections[card.cardId] = [idx]
+  }
 }
 
 function optionClass(questionId: number, idx: number) {
   const graded = gradedByQuestionId.value[questionId]
   if (!graded) {
-    return { selected: selections[questionId] === idx }
+    return { selected: (selections[questionId] || []).includes(idx) }
   }
+  const correctList = graded.correctIndices?.length ? graded.correctIndices : [graded.correctIndex]
+  const selectedList = graded.selectedIndices?.length ? graded.selectedIndices : [graded.selectedIndex]
   return {
-    correct: idx === graded.correctIndex,
-    wrong: idx === graded.selectedIndex && !graded.correct,
+    correct: correctList.includes(idx),
+    wrong: selectedList.includes(idx) && !correctList.includes(idx),
   }
+}
+
+function feedbackHeading(item: GradedQuestionResult) {
+  if (item.correct) return '回答正确（满分）'
+  if (item.gradeStatus === 'PARTIAL') {
+    return `部分正确（得 ${Number(item.scoreRatio).toFixed(2)} 分，漏选已加入错题复练）`
+  }
+  return '再对照教材看看（已加入错题复练）'
 }
 
 function emitFocus(citation: TutorCitation) {
@@ -262,8 +315,11 @@ function emitFocus(citation: TutorCitation) {
 async function handleSubmitQuiz() {
   if (!activeQuiz.value) return
   const answers = activeQuiz.value.questions
-    .filter((q) => selections[q.id] !== undefined)
-    .map((q) => ({ questionId: q.id, selectedIndex: selections[q.id] }))
+    .filter((q) => (selections[q.id]?.length || 0) > 0)
+    .map((q) => {
+      const picks = selections[q.id]
+      return { questionId: q.id, selectedIndex: picks[0], selectedIndices: picks }
+    })
   if (answers.length === 0) return
 
   submitting.value = true
@@ -289,11 +345,16 @@ async function handleSubmitQuiz() {
 }
 
 async function handleSubmitReview(card: ReviewCardView) {
-  const idx = reviewSelections[card.cardId]
-  if (idx === undefined) return
+  const picks = reviewSelections[card.cardId]
+  if (!picks || picks.length === 0) return
   reviewingCardId.value = card.cardId
   try {
-    const res = await api.submitReviewCard(card.cardId, idx, Boolean(reviewConfident[card.cardId]))
+    const res = await api.submitReviewCard(
+      card.cardId,
+      picks[0],
+      Boolean(reviewConfident[card.cardId]),
+      picks
+    )
     reviewFeedback[card.cardId] = res
     emitFocus(res.citation)
     if (res.correct) {
@@ -422,6 +483,20 @@ async function handleSubmitReview(card: ReviewCardView) {
   color: #1e293b;
 }
 
+.q-type {
+  font-size: 11px;
+  padding: 2px 7px;
+  border-radius: 6px;
+  background: #f1f5f9;
+  color: #475569;
+  font-weight: 600;
+}
+
+.q-type.multi {
+  background: #ede9fe;
+  color: #6d28d9;
+}
+
 .q-topic {
   font-size: 11px;
   padding: 2px 8px;
@@ -522,6 +597,12 @@ async function handleSubmitReview(card: ReviewCardView) {
   background: #fffbeb;
   border: 1px solid #fde68a;
   color: #92400e;
+}
+
+.feedback-box.partial {
+  background: #eff6ff;
+  border: 1px solid #93c5fd;
+  color: #1e40af;
 }
 
 .feedback-title {

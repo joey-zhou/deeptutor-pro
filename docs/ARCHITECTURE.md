@@ -21,7 +21,8 @@ Core architectural decisions:
 | **Courseware & PDF BBox** | `io.github.joeyzhou.deeptutor.courseware` | Instructor textbook/worksheet upload, Apache PDFBox page/coordinate extraction, class-wide courseware publishing, citation BBox resolution |
 | **Minor Safety & Quotas** | `io.github.joeyzhou.deeptutor.safety` | Audience policy enforcement (`AUDIENCE_CHILD`), daily minutes/turns quotas in Redis, curfew schedules, optional in-JVM CPU ONNX content filter |
 | **Full-Duplex Voice** | `io.github.joeyzhou.deeptutor.voice` | WebRTC / WebSocket streaming audio sessions, VAD/turn-taking hooks, barge-in TTS queue flushing, accurate played-audio truncation for context alignment |
-| **Engine Bridge** | `io.github.joeyzhou.deeptutor.engine` | Versioned HTTP/SSE adapter to upstream `HKUDS/DeepTutor` (`v1.7.x+`) + native Spring AI 2.1 Socratic tutoring mode |
+| **Provider Pool** | `io.github.joeyzhou.deeptutor.provider` | Institution-scoped reusable LLM/ASR/TTS connections with explicit `baseUrl`, CN/global presets, masked API keys, and `/models` connectivity checks |
+| **Engine Bridge** | `io.github.joeyzhou.deeptutor.engine` | Versioned WS/HTTP adapter to upstream `HKUDS/DeepTutor` (`v1.7.x / v1.8.0`), shared context budget & on-demand session compaction, and native Spring AI 2.1 Socratic mode |
 | **Analytics & Billing** | `io.github.joeyzhou.deeptutor.analytics` | Class knowledge-gap aggregation, weak-topic radar metrics, guardian weekly digest generation, per-institution token/voice usage ledger & pluggable order hooks |
 | **Frontend Workspace** | `web/` | Vue 3.5 + TypeScript 5.9 + Ant Design Vue 4.2 + PDF.js split-screen tutoring workspace and institutional admin console |
 

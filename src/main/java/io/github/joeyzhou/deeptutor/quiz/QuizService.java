@@ -39,6 +39,8 @@ public class QuizService {
 
     private static final TypeReference<List<String>> STRING_LIST_TYPE = new TypeReference<>() {
     };
+    private static final TypeReference<List<Integer>> INT_LIST_TYPE = new TypeReference<>() {
+    };
 
     private final AcademicAccessGuard accessGuard;
     private final MinorSafetyGuard minorSafetyGuard;
@@ -93,6 +95,18 @@ public class QuizService {
             Long coursewareId,
             String customTitle,
             Integer requestedCount) {
+        return generateForClassroom(actor, classroomId, coursewareId, customTitle, requestedCount, false, true);
+    }
+
+    @Transactional
+    public QuizDetailView generateForClassroom(
+            AuthUser actor,
+            Long classroomId,
+            Long coursewareId,
+            String customTitle,
+            Integer requestedCount,
+            boolean includeMultipleSelect,
+            boolean allowPartialCredit) {
         accessGuard.requireInstructorOrAdmin(actor);
         // 幂等校验班级管理权与机构内教材归属，确保学员打开测验时有权限加载原页 PDF
         coursewareService.publishToClassroom(actor, coursewareId, classroomId);
@@ -113,7 +127,8 @@ public class QuizService {
         }
 
         int count = requestedCount == null ? 3 : Math.max(1, Math.min(8, requestedCount));
-        List<TextbookQuizGenerator.GeneratedQuestion> generated = quizGenerator.generate(courseware, boxes, count);
+        List<TextbookQuizGenerator.GeneratedQuestion> generated = quizGenerator.generate(
+                courseware, boxes, count, includeMultipleSelect);
         if (generated.isEmpty()) {
             throw BizException.badRequest("QUIZ_GENERATE_EMPTY", "未能从教材生成有效试题");
         }
@@ -144,7 +159,10 @@ public class QuizService {
             q.setTopicName(g.topicName());
             q.setPrompt(g.prompt());
             q.setOptionsJson(toJson(g.options()));
+            q.setQuestionType(QuizGrader.normalizeType(g.questionType()));
             q.setCorrectIndex(g.correctIndex());
+            q.setCorrectIndicesJson(toJson(g.correctIndices()));
+            q.setAllowPartialCredit(allowPartialCredit);
             q.setHintText(g.hintText());
             q.setExplanation(g.explanation());
             q.setSourceBoxId(src.getId());
@@ -202,11 +220,15 @@ public class QuizService {
             throw BizException.badRequest("QUIZ_EMPTY", "测验暂无题目");
         }
 
-        Map<Long, Integer> answerMap = new HashMap<>();
+        Map<Long, List<Integer>> answerMap = new HashMap<>();
         if (submissions != null) {
             for (AnswerSubmission sub : submissions) {
-                if (sub.questionId() != null && sub.selectedIndex() != null) {
-                    answerMap.put(sub.questionId(), sub.selectedIndex());
+                if (sub.questionId() == null) {
+                    continue;
+                }
+                List<Integer> choices = sub.resolvedIndices();
+                if (!choices.isEmpty()) {
+                    answerMap.put(sub.questionId(), choices);
                 }
             }
         }
@@ -216,11 +238,20 @@ public class QuizService {
         LocalDateTime now = nowSeconds();
 
         int correctCount = 0;
+        BigDecimal earnedPoints = BigDecimal.ZERO;
         List<GradedQuestionResult> graded = new ArrayList<>(questions.size());
         for (QuizQuestionEntity q : questions) {
-            int selected = answerMap.getOrDefault(q.getId(), -1);
-            boolean correct = selected == q.getCorrectIndex();
-            if (correct) {
+            List<String> options = parseOptions(q.getOptionsJson());
+            String qType = resolveQuestionType(q);
+            List<Integer> correctIndices = resolveCorrectIndices(q, options.size());
+            boolean allowPartial = q.getAllowPartialCredit() == null || q.getAllowPartialCredit();
+            List<Integer> selectedIndices = answerMap.getOrDefault(q.getId(), List.of());
+
+            QuizGrader.GradeResult grade = QuizGrader.grade(
+                    qType, correctIndices, selectedIndices, options.size(), allowPartial);
+            earnedPoints = earnedPoints.add(grade.scoreRatio());
+
+            if (grade.correct()) {
                 correctCount++;
                 advanceReviewCardIfPresent(actor, q, now);
             } else {
@@ -230,13 +261,19 @@ public class QuizService {
                         actor.institutionId(), quiz.getClassroomId(), actor.userId(), null, q.getTopicName(), q.getPrompt());
                 enqueueMissedReviewCard(actor, quiz, q, now);
             }
+            int primarySelected = grade.normalizedSelected().isEmpty() ? -1 : grade.normalizedSelected().getFirst();
             graded.add(new GradedQuestionResult(
                     q.getId(),
                     q.getSeq(),
+                    qType,
                     q.getTopicName(),
-                    selected,
+                    primarySelected,
+                    grade.normalizedSelected(),
                     q.getCorrectIndex(),
-                    correct,
+                    grade.normalizedCorrect(),
+                    grade.correct(),
+                    grade.scoreRatio(),
+                    grade.gradeStatus(),
                     q.getHintText(),
                     q.getExplanation(),
                     toCitation(quiz.getCoursewareId(), cwTitle, q)
@@ -244,7 +281,7 @@ public class QuizService {
         }
 
         int total = questions.size();
-        int scorePercent = (int) Math.round(correctCount * 100.0 / total);
+        int scorePercent = (int) Math.round(earnedPoints.doubleValue() * 100.0 / total);
 
         QuizAttemptEntity attempt = new QuizAttemptEntity();
         attempt.setInstitutionId(actor.institutionId());
@@ -253,6 +290,7 @@ public class QuizService {
         attempt.setStudentId(actor.userId());
         attempt.setTotalCount(total);
         attempt.setCorrectCount(correctCount);
+        attempt.setEarnedPoints(earnedPoints);
         attempt.setScorePercent(scorePercent);
         attempt.setAnswersJson(toJson(answerMap));
         attempt.setCreatedAt(now);
@@ -265,7 +303,7 @@ public class QuizService {
         minorSafetyGuard.recordRedisUsageIncrement(actor.institutionId(), actor.userId(), today, 2, 1);
 
         int dueReviews = countDueReviews(actor, quiz.getClassroomId(), now);
-        return new QuizSubmitResult(attempt.getId(), quiz.getId(), total, correctCount, scorePercent, dueReviews, graded);
+        return new QuizSubmitResult(attempt.getId(), quiz.getId(), total, correctCount, earnedPoints, scorePercent, dueReviews, graded);
     }
 
     public List<ReviewCardView> listDueReviewCards(AuthUser actor, Long classroomId) {
@@ -301,6 +339,7 @@ public class QuizService {
                     card.getClassroomId(),
                     card.getCoursewareId(),
                     card.getQuestionId(),
+                    resolveQuestionType(q),
                     card.getTopicName(),
                     q.getPrompt(),
                     parseOptions(q.getOptionsJson()),
@@ -319,6 +358,12 @@ public class QuizService {
 
     @Transactional
     public ReviewSubmitResult submitReviewCard(AuthUser actor, Long cardId, int selectedIndex, boolean confident) {
+        return submitReviewCard(actor, cardId, List.of(selectedIndex), confident);
+    }
+
+    @Transactional
+    public ReviewSubmitResult submitReviewCard(
+            AuthUser actor, Long cardId, List<Integer> selectedIndices, boolean confident) {
         ReviewCardEntity card = reviewCardMapper.selectById(cardId);
         if (card == null
                 || !card.getInstitutionId().equals(actor.institutionId())
@@ -335,7 +380,13 @@ public class QuizService {
         CoursewareEntity cw = coursewareMapper.selectById(card.getCoursewareId());
         String cwTitle = cw == null ? "" : cw.getTitle();
 
-        boolean correct = selectedIndex == q.getCorrectIndex();
+        List<String> options = parseOptions(q.getOptionsJson());
+        String qType = resolveQuestionType(q);
+        List<Integer> correctIndices = resolveCorrectIndices(q, options.size());
+        boolean allowPartial = q.getAllowPartialCredit() == null || q.getAllowPartialCredit();
+        QuizGrader.GradeResult grade = QuizGrader.grade(
+                qType, correctIndices, selectedIndices, options.size(), allowPartial);
+        boolean correct = grade.correct();
         int quality = correct ? (confident ? 5 : 4) : 1;
         LocalDateTime now = nowSeconds();
         Sm2Scheduler.ReviewSchedule next = Sm2Scheduler.schedule(
@@ -362,8 +413,12 @@ public class QuizService {
 
         return new ReviewSubmitResult(
                 card.getId(),
+                qType,
                 correct,
+                grade.scoreRatio(),
+                grade.gradeStatus(),
                 q.getCorrectIndex(),
+                grade.normalizedCorrect(),
                 q.getHintText(),
                 q.getExplanation(),
                 card.getRepetitions(),
@@ -455,16 +510,24 @@ public class QuizService {
     private QuizDetailView toQuizDetailView(
             QuizEntity quiz, String cwTitle, List<QuizQuestionEntity> questions, boolean includeAnswerKey) {
         List<QuizQuestionView> qViews = questions.stream()
-                .map(q -> new QuizQuestionView(
-                        q.getId(),
-                        q.getSeq(),
-                        q.getTopicName(),
-                        q.getPrompt(),
-                        parseOptions(q.getOptionsJson()),
-                        includeAnswerKey ? q.getCorrectIndex() : null,
-                        q.getHintText(),
-                        toCitation(quiz.getCoursewareId(), cwTitle, q)
-                ))
+                .map(q -> {
+                    List<String> options = parseOptions(q.getOptionsJson());
+                    String qType = resolveQuestionType(q);
+                    List<Integer> correctIndices = resolveCorrectIndices(q, options.size());
+                    return new QuizQuestionView(
+                            q.getId(),
+                            q.getSeq(),
+                            qType,
+                            q.getTopicName(),
+                            q.getPrompt(),
+                            options,
+                            includeAnswerKey ? q.getCorrectIndex() : null,
+                            includeAnswerKey ? correctIndices : null,
+                            q.getAllowPartialCredit() == null || q.getAllowPartialCredit(),
+                            q.getHintText(),
+                            toCitation(quiz.getCoursewareId(), cwTitle, q)
+                    );
+                })
                 .toList();
         return new QuizDetailView(
                 quiz.getId(),
@@ -476,6 +539,26 @@ public class QuizService {
                 quiz.getCreatedAt() == null ? "" : quiz.getCreatedAt().toString(),
                 qViews
         );
+    }
+
+    private String resolveQuestionType(QuizQuestionEntity q) {
+        return QuizGrader.normalizeType(q.getQuestionType());
+    }
+
+    private List<Integer> resolveCorrectIndices(QuizQuestionEntity q, int optionCount) {
+        String json = q.getCorrectIndicesJson();
+        if (json != null && !json.isBlank()) {
+            try {
+                List<Integer> parsed = objectMapper.readValue(json, INT_LIST_TYPE);
+                List<Integer> normalized = QuizGrader.normalizeIndices(parsed, optionCount);
+                if (!normalized.isEmpty()) {
+                    return normalized;
+                }
+            } catch (RuntimeException ignored) {
+                // 回退到旧版 single_choice correctIndex 字段
+            }
+        }
+        return q.getCorrectIndex() == null ? List.of() : List.of(q.getCorrectIndex());
     }
 
     private static TutorCitation toCitation(Long coursewareId, String cwTitle, QuizQuestionEntity q) {
@@ -514,16 +597,29 @@ public class QuizService {
         }
     }
 
-    public record AnswerSubmission(Long questionId, Integer selectedIndex) {
+    public record AnswerSubmission(Long questionId, Integer selectedIndex, List<Integer> selectedIndices) {
+        public AnswerSubmission(Long questionId, Integer selectedIndex) {
+            this(questionId, selectedIndex, null);
+        }
+
+        List<Integer> resolvedIndices() {
+            if (selectedIndices != null && !selectedIndices.isEmpty()) {
+                return selectedIndices;
+            }
+            return selectedIndex == null ? List.of() : List.of(selectedIndex);
+        }
     }
 
     public record QuizQuestionView(
             Long id,
             int seq,
+            String questionType,
             String topicName,
             String prompt,
             List<String> options,
             Integer correctIndex,
+            List<Integer> correctIndices,
+            boolean allowPartialCredit,
             String hintText,
             TutorCitation citation) {
     }
@@ -542,10 +638,15 @@ public class QuizService {
     public record GradedQuestionResult(
             Long questionId,
             int seq,
+            String questionType,
             String topicName,
             int selectedIndex,
+            List<Integer> selectedIndices,
             int correctIndex,
+            List<Integer> correctIndices,
             boolean correct,
+            BigDecimal scoreRatio,
+            String gradeStatus,
             String hintText,
             String explanation,
             TutorCitation citation) {
@@ -556,6 +657,7 @@ public class QuizService {
             Long quizId,
             int totalCount,
             int correctCount,
+            BigDecimal earnedPoints,
             int scorePercent,
             int dueReviewCount,
             List<GradedQuestionResult> results) {
@@ -566,6 +668,7 @@ public class QuizService {
             Long classroomId,
             Long coursewareId,
             Long questionId,
+            String questionType,
             String topicName,
             String prompt,
             List<String> options,
@@ -581,8 +684,12 @@ public class QuizService {
 
     public record ReviewSubmitResult(
             Long cardId,
+            String questionType,
             boolean correct,
+            BigDecimal scoreRatio,
+            String gradeStatus,
             int correctIndex,
+            List<Integer> correctIndices,
             String hintText,
             String explanation,
             int repetitions,

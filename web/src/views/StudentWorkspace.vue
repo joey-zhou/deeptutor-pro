@@ -87,6 +87,39 @@
             @safety-blocked="onVoiceSafetyBlocked"
           />
 
+          <div v-if="contextBudget" class="context-bar" :class="{ warn: contextBudget.shouldCompact }">
+            <div class="context-info">
+              <span>
+                上下文 {{ contextBudget.totalUsedTokens }} / {{ contextBudget.maxContextTokens }} tokens
+                （{{ Math.round(contextBudget.utilizationRatio * 100) }}%）
+              </span>
+              <span v-if="contextBudget.compactedTurnCount > 0" class="compact-stat">
+                · 已压缩 {{ contextBudget.compactedTurnCount }} 轮，省 {{ contextBudget.totalTokensSaved }} tokens
+              </span>
+            </div>
+            <div class="context-actions">
+              <a-button
+                v-if="contextBudget.latestSummary"
+                type="link"
+                size="small"
+                @click="showSummary = !showSummary"
+              >
+                {{ showSummary ? '收起摘要' : '查看摘要' }}
+              </a-button>
+              <a-button
+                size="small"
+                :loading="compacting"
+                :disabled="!selectedClassroomId || contextBudget.activeTurnCount <= contextBudget.keepRecentTurns"
+                @click="handleCompactSession"
+              >
+                压缩会话
+              </a-button>
+            </div>
+          </div>
+          <div v-if="showSummary && contextBudget?.latestSummary" class="summary-drawer">
+            {{ contextBudget.latestSummary }}
+          </div>
+
           <div class="messages-scroll" ref="messagesRef">
           <div v-if="turns.length === 0" class="welcome-box">
             <h3>开始学习</h3>
@@ -181,6 +214,7 @@ import {
   api,
   ApiError,
   ClassroomView,
+  ContextBudgetView,
   CoursewareView,
   QuizDetailView,
   ReviewCardView,
@@ -206,6 +240,9 @@ const activeBoxId = ref<number | null>(null)
 const activeTurnId = ref<number | null>(null)
 
 const safetyStatus = ref<SafetyStatusView | null>(null)
+const contextBudget = ref<ContextBudgetView | null>(null)
+const compacting = ref(false)
+const showSummary = ref(false)
 const blockedNotice = ref('')
 const questionInput = ref('')
 const asking = ref(false)
@@ -270,7 +307,7 @@ async function onVoiceTurnComplete(turn: TutorTurnView) {
   if (turn.citations.length > 0) {
     focusCitation(turn.citations[0], turn.citations)
   }
-  await loadSafety()
+  await Promise.all([loadSafety(), loadContextBudget()])
   await scrollChatBottom()
 }
 
@@ -339,9 +376,41 @@ async function onCoursewareChanged() {
   await loadHistory()
 }
 
+async function loadContextBudget() {
+  if (!selectedClassroomId.value) return
+  try {
+    contextBudget.value = await api.getContextStatus(selectedClassroomId.value, selectedCoursewareId.value)
+  } catch {
+    contextBudget.value = null
+  }
+}
+
+async function handleCompactSession() {
+  if (!selectedClassroomId.value) return
+  compacting.value = true
+  try {
+    const res = await api.compactTutorSession(selectedClassroomId.value, selectedCoursewareId.value)
+    contextBudget.value = res.budgetStatus
+    if (res.compacted) {
+      showSummary.value = true
+      message.success(`已压缩 ${res.compactedTurnCount} 轮早期对话，节省 ${res.tokensSaved} tokens`)
+    } else {
+      message.info('当前对话轮次未超过保留阈值，暂无需压缩')
+    }
+  } catch (err) {
+    message.error(err instanceof Error ? err.message : '压缩会话失败')
+  } finally {
+    compacting.value = false
+  }
+}
+
 async function loadHistory() {
   if (!selectedClassroomId.value) return
-  turns.value = await api.listTutorHistory(selectedClassroomId.value, selectedCoursewareId.value)
+  const [hist] = await Promise.all([
+    api.listTutorHistory(selectedClassroomId.value, selectedCoursewareId.value),
+    loadContextBudget(),
+  ])
+  turns.value = hist
   if (turns.value.length > 0) {
     const last = turns.value[turns.value.length - 1]
     activeTurnId.value = last.turnId
@@ -382,6 +451,9 @@ async function handleAsk() {
     }
     turns.value.push(turn)
     activeTurnId.value = turn.turnId
+    if (res.contextBudget) {
+      contextBudget.value = res.contextBudget
+    }
     if (res.citations.length > 0) {
       focusCitation(res.citations[0], res.citations)
     }
@@ -547,6 +619,53 @@ onMounted(async () => {
 
 .blocked-banner {
   border-radius: 0;
+}
+
+.context-bar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 6px 12px;
+  background: #f8fafc;
+  border-bottom: 1px solid #e2e8f0;
+  font-size: 12px;
+  color: #475569;
+  flex-wrap: wrap;
+}
+
+.context-bar.warn {
+  background: #fffbeb;
+  border-bottom-color: #fde68a;
+  color: #92400e;
+}
+
+.context-info {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  flex-wrap: wrap;
+}
+
+.compact-stat {
+  color: #0f766e;
+  font-weight: 500;
+}
+
+.context-actions {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+}
+
+.summary-drawer {
+  padding: 8px 12px;
+  background: #f0f9ff;
+  border-bottom: 1px solid #bae6fd;
+  font-size: 12px;
+  line-height: 1.5;
+  color: #0c4a6e;
+  white-space: pre-wrap;
 }
 
 .messages-scroll {

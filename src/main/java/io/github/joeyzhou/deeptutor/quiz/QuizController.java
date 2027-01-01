@@ -31,8 +31,16 @@ public class QuizController {
     @PostMapping("/generate")
     public ApiResponse<QuizService.QuizDetailView> generate(@Valid @RequestBody GenerateQuizRequest request) {
         AuthUser actor = accessGuard.currentUser();
+        boolean includeMulti = Boolean.TRUE.equals(request.includeMultipleSelect());
+        boolean allowPartial = request.allowPartialCredit() == null || request.allowPartialCredit();
         return ApiResponse.ok(quizService.generateForClassroom(
-                actor, request.classroomId(), request.coursewareId(), request.title(), request.questionCount()));
+                actor,
+                request.classroomId(),
+                request.coursewareId(),
+                request.title(),
+                request.questionCount(),
+                includeMulti,
+                allowPartial));
     }
 
     @GetMapping("/classroom/{classroomId}")
@@ -59,17 +67,22 @@ public class QuizController {
     @PostMapping("/reviews/{cardId}/submit")
     public ApiResponse<QuizService.ReviewSubmitResult> submitReview(
             @PathVariable("cardId") Long cardId,
-            @Valid @RequestBody SubmitReviewRequest request) {
+            @RequestBody SubmitReviewRequest request) {
         AuthUser actor = accessGuard.currentUser();
         boolean confident = Boolean.TRUE.equals(request.confident());
-        return ApiResponse.ok(quizService.submitReviewCard(actor, cardId, request.selectedIndex(), confident));
+        List<Integer> choices = (request.selectedIndices() != null && !request.selectedIndices().isEmpty())
+                ? request.selectedIndices()
+                : (request.selectedIndex() == null ? List.of() : List.of(request.selectedIndex()));
+        return ApiResponse.ok(quizService.submitReviewCard(actor, cardId, choices, confident));
     }
 
     public record GenerateQuizRequest(
             @NotNull(message = "班级ID不能为空") Long classroomId,
             @NotNull(message = "教材ID不能为空") Long coursewareId,
             String title,
-            Integer questionCount) {
+            Integer questionCount,
+            Boolean includeMultipleSelect,
+            Boolean allowPartialCredit) {
     }
 
     public record SubmitQuizRequest(
@@ -77,7 +90,8 @@ public class QuizController {
     }
 
     public record SubmitReviewRequest(
-            @NotNull(message = "请选择答案选项") Integer selectedIndex,
+            Integer selectedIndex,
+            List<Integer> selectedIndices,
             Boolean confident) {
     }
 }

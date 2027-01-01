@@ -164,6 +164,71 @@ class QuizAndSpacedRepetitionTest {
                 });
     }
 
+    @Test
+    void gradesMultipleSelectRulesAndRunsEndToEndMultiSelectQuiz() throws IOException {
+        // 1. 纯算法判分边界：全对满分 / 漏选无错选给部分分 / 禁用部分分给零分 / 含错选严判零分
+        QuizGrader.GradeResult full = QuizGrader.grade(
+                QuizGrader.TYPE_MULTIPLE, List.of(0, 2), List.of(2, 0, 0), 4, true);
+        assertThat(full.correct()).isTrue();
+        assertThat(full.scoreRatio()).isEqualByComparingTo("1.00");
+        assertThat(full.gradeStatus()).isEqualTo(QuizGrader.STATUS_FULL);
+
+        QuizGrader.GradeResult partial = QuizGrader.grade(
+                QuizGrader.TYPE_MULTIPLE, List.of(0, 2), List.of(0), 4, true);
+        assertThat(partial.correct()).isFalse();
+        assertThat(partial.scoreRatio()).isEqualByComparingTo("0.50");
+        assertThat(partial.gradeStatus()).isEqualTo(QuizGrader.STATUS_PARTIAL);
+
+        QuizGrader.GradeResult strictPartial = QuizGrader.grade(
+                QuizGrader.TYPE_MULTIPLE, List.of(0, 2), List.of(0), 4, false);
+        assertThat(strictPartial.correct()).isFalse();
+        assertThat(strictPartial.scoreRatio()).isEqualByComparingTo("0.00");
+        assertThat(strictPartial.gradeStatus()).isEqualTo(QuizGrader.STATUS_WRONG);
+
+        QuizGrader.GradeResult withWrong = QuizGrader.grade(
+                QuizGrader.TYPE_MULTIPLE, List.of(0, 2), List.of(0, 1, 2), 4, true);
+        assertThat(withWrong.correct()).isFalse();
+        assertThat(withWrong.scoreRatio()).isEqualByComparingTo("0.00");
+        assertThat(withWrong.gradeStatus()).isEqualTo(QuizGrader.STATUS_WRONG);
+
+        // 2. 端到端生成含多选题随堂测验并校验部分得分与错题入队
+        InstitutionEntity inst = createInstitution("quiz-multi-inst");
+        AuthUser teacher = createUser(inst.getId(), "teacher_ms", RoleType.INSTRUCTOR, AudienceType.AUDIENCE_ADULT);
+        AuthUser student = createUser(inst.getId(), "student_ms", RoleType.STUDENT, AudienceType.AUDIENCE_ADULT);
+        ClassroomEntity classroom = academicService.createClassroom(teacher, "多选进阶班", "数学");
+        academicService.joinByInviteCode(student, classroom.getInviteCode());
+        CoursewareService.CoursewareView cw = coursewareService.uploadPdf(
+                teacher, "Quadratic Multi", "quad-multi.pdf", buildTwoPagePdf(), classroom.getId());
+
+        QuizService.QuizDetailView quiz = quizService.generateForClassroom(
+                teacher, classroom.getId(), cw.id(), "多选测验", 2, true, true);
+        QuizService.QuizQuestionView singleQ = quiz.questions().get(0);
+        QuizService.QuizQuestionView multiQ = quiz.questions().get(1);
+        assertThat(multiQ.questionType()).isEqualTo(QuizGrader.TYPE_MULTIPLE);
+        assertThat(multiQ.correctIndices()).hasSize(2);
+
+        // 第 1 题单选全对 (1.00) + 第 2 题多选只选 1 项正确项 (0.50) => 总分 1.50 / 2 => 75 分
+        QuizService.QuizSubmitResult res = quizService.submitQuiz(student, quiz.id(), List.of(
+                new QuizService.AnswerSubmission(singleQ.id(), singleQ.correctIndex()),
+                new QuizService.AnswerSubmission(multiQ.id(), null, List.of(multiQ.correctIndices().getFirst()))
+        ));
+        assertThat(res.correctCount()).isEqualTo(1);
+        assertThat(res.earnedPoints()).isEqualByComparingTo("1.50");
+        assertThat(res.scorePercent()).isEqualTo(75);
+        assertThat(res.results().get(1).gradeStatus()).isEqualTo(QuizGrader.STATUS_PARTIAL);
+        assertThat(res.dueReviewCount()).isEqualTo(1);
+
+        // 错题复练卡片透传多选题型，全选正确后移出今日待复练
+        List<QuizService.ReviewCardView> due = quizService.listDueReviewCards(student, classroom.getId());
+        assertThat(due).hasSize(1);
+        assertThat(due.getFirst().questionType()).isEqualTo(QuizGrader.TYPE_MULTIPLE);
+        QuizService.ReviewSubmitResult fixed = quizService.submitReviewCard(
+                student, due.getFirst().cardId(), multiQ.correctIndices(), true);
+        assertThat(fixed.correct()).isTrue();
+        assertThat(fixed.scoreRatio()).isEqualByComparingTo("1.00");
+        assertThat(quizService.listDueReviewCards(student, classroom.getId())).isEmpty();
+    }
+
     private InstitutionEntity createInstitution(String code) {
         InstitutionEntity inst = new InstitutionEntity();
         inst.setCode(code);

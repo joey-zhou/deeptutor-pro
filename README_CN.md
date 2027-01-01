@@ -12,7 +12,7 @@
 [![Spring Boot](https://img.shields.io/badge/Spring%20Boot-4.2-6DB33F.svg)](https://spring.io/projects/spring-boot)
 [![Spring AI](https://img.shields.io/badge/Spring%20AI-2.1-6DB33F.svg)](https://spring.io/projects/spring-ai)
 [![Vue](https://img.shields.io/badge/Vue-3.5-4FC08D.svg)](https://vuejs.org/)
-[![Status](https://img.shields.io/badge/Status-v0.4.1%20已发布-brightgreen.svg)](#路线图)
+[![Status](https://img.shields.io/badge/Status-v0.5.0%20已发布-brightgreen.svg)](#路线图)
 
 <br />
 
@@ -24,11 +24,11 @@
 
 ## 为什么需要 `deeptutor-pro`？
 
-[`HKUDS/DeepTutor`](https://github.com/HKUDS/DeepTutor)（v1.7.x）是非常优秀的 Agent-Native 个性化学习平台，具备多工作区学习流、三层可检视学习记忆图谱、可选基础多用户目录隔离（`auth.enabled=true` 与 `data/users/<uid>/`）以及可插拔基础 STT/TTS 语音输入输出能力。
+[`HKUDS/DeepTutor`](https://github.com/HKUDS/DeepTutor)（v1.7.x / v1.8.0）是非常优秀的 Agent-Native 个性化学习平台，具备多工作区学习流、三层可检视学习记忆图谱、可选基础多用户目录隔离（`auth.enabled=true` 与 `data/users/<uid>/`）以及可插拔基础 STT/TTS 语音输入输出能力。
 
 但当**学校、教培机构、职业考证团队与企业内训部门**希望将其规模化落地给成百上千名学员使用时，会遇到五个显著的工程与教务断层：
 
-| 维度 | 上游 `HKUDS/DeepTutor` (v1.7.7) | `deeptutor-pro`（机构级服务端） |
+| 维度 | 上游 `HKUDS/DeepTutor` (v1.8.0) | `deeptutor-pro`（机构级服务端） |
 | :--- | :--- | :--- |
 | **组织与教务层级** | 个人学习空间或扁平目录隔离（`data/users/<uid>/`） | **四层教务体系**：`机构 -> 班级 -> 讲师 -> 学员 / 家长`，基于 **MySQL 8.4 + Redis 7.4** 高并发强隔离 |
 | **教材分发与班级学情** | 学员各自维护个人笔记与学习图谱 | 讲师统一上传教材/题库**一键下发全班**、全班薄弱知识点热力雷达、纯 Apache-2.0 `PDFBox` **原页 BBox 高亮讲题** |
@@ -146,7 +146,12 @@ docker compose -f docker-compose.ghcr.yml -f docker-compose.upstream.yml up -d
 - [x] **教材随堂测验与 SM-2 错题复练闭环（`v0.3`）**：讲师基于已上传 PDF 一键生成绑定原页 BBox 坐标的随堂小测，学员分屏作答并一键跳回教材原文高亮区，错题自动反哺班级热力雷达、5 类错因诊断与 SM-2 间隔重复复习卡片（全程强制走未成年防沉迷闸门）。
 - [x] **上游 DeepTutor v1.7.x 真实协议桥接与 CSV 批量花名册导入（`v0.4`）**：使用 JDK 25 原生 WebSocket 对接上游 `HKUDS/DeepTutor` v1.7.x Turn Protocol v2.0（`/ws`）并在讲师台实时探测 `/health/ready` 与 `/api/system/runtime`；新增中英双语表头 / UTF-8 BOM CSV 批量导入，一次完成学员建档、入班与家长自动绑定（防跨机构及防覆写非学员角色）。
 - [x] **零依赖 `standalone-demo` 单容器体验模式（`v0.4.1`）**：新增内嵌 H2（MySQL 兼容模式）+ 免 Redis 内存配额 + 内置双页示例教材 PDF，一行 `docker run` 即可 10 秒体验三栏 PDF 高亮与语音演示，并同步对齐上游 `HKUDS/DeepTutor` `v1.7.7` 兼容性。
-- [ ] **后续规划（`v0.5`）**：原生 WebRTC 媒体传输通道、跨机构 OIDC/SSO 单点登录，以及可选轻量教学专精 ONNX 权重支持。
+- [x] **适配 DeepTutor `v1.8.0`：可复用 Provider 连接池、按需会话压缩、多选题与增量索引清理（`v0.5.0`）**：
+  - 机构级可复用 LLM Provider 连接池，支持显式 `baseUrl` 与国内/国际端点预设（`SiliconFlow .cn / .com`、`DeepSeek`、阿里云百炼国内/国际、`OpenAI`、自定义网关），内置 Key 脱敏与连通性测试卡片（直击 `#4061`）。
+  - 共享上下文 Token 预算追踪与按需会话压缩：保留系统指令预算、结构化学习进度摘要（含引用页码）与最近 N 轮完整对话，记录节省 Token 统计（对齐 `v1.8.0`）。
+  - 随堂测验新增多选题 `multiple_select`（全对满分 / 漏选无错选部分得分 / 含错选判零分），支持前端多选作答与 SM-2 错题复练（对接 `#3600`）。
+  - 单文档分片/向量索引记录（`LocalChunkIndexer`）与精准增量删除清理，删除单份教材不影响同机构其他教材索引、无需全库重建（直击 `#3395`）。
+- [ ] **后续规划（`v0.6`）**：原生 WebRTC 媒体传输通道、跨机构 OIDC/SSO 单点登录，以及可选轻量教学专精 ONNX 权重支持。
 
 ---
 

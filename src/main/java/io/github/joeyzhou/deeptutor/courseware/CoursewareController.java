@@ -10,6 +10,7 @@ import org.springframework.http.ContentDisposition;
 import org.springframework.http.HttpHeaders;
 import org.springframework.http.MediaType;
 import org.springframework.http.ResponseEntity;
+import org.springframework.web.bind.annotation.DeleteMapping;
 import org.springframework.web.bind.annotation.GetMapping;
 import org.springframework.web.bind.annotation.PathVariable;
 import org.springframework.web.bind.annotation.PostMapping;
@@ -60,6 +61,16 @@ public class CoursewareController {
     @GetMapping
     public ApiResponse<List<CoursewareService.CoursewareView>> listInstitution() {
         return ApiResponse.ok(coursewareService.listInstitutionCourseware(accessGuard.currentUser()));
+    }
+
+    @GetMapping("/index-stats")
+    public ApiResponse<CoursewareService.IndexStatsView> indexStats() {
+        return ApiResponse.ok(coursewareService.getIndexStats(accessGuard.currentUser()));
+    }
+
+    @DeleteMapping("/{coursewareId}")
+    public ApiResponse<CoursewareService.CoursewareDeleteResult> delete(@PathVariable Long coursewareId) {
+        return ApiResponse.ok(coursewareService.deleteCourseware(accessGuard.currentUser(), coursewareId));
     }
 
     @GetMapping("/classroom/{classroomId}")

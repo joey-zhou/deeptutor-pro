@@ -54,11 +54,32 @@ public class TutorController {
         return ApiResponse.ok(tutorService.listHistory(actor, classroomId, coursewareId));
     }
 
+    @GetMapping("/context-status")
+    public ApiResponse<SessionContextBudgeter.BudgetSnapshot> contextStatus(
+            @RequestParam("classroomId") Long classroomId,
+            @RequestParam(value = "coursewareId", required = false) Long coursewareId) {
+        AuthUser actor = accessGuard.currentUser();
+        return ApiResponse.ok(tutorService.getContextBudget(actor, classroomId, coursewareId));
+    }
+
+    @PostMapping("/compact")
+    public ApiResponse<TutorService.CompactionResultView> compact(@Valid @RequestBody CompactSessionRequest request) {
+        AuthUser actor = accessGuard.currentUser();
+        return ApiResponse.ok(tutorService.compactSession(
+                actor, request.classroomId(), request.coursewareId(), request.keepRecentTurns()));
+    }
+
     @GetMapping("/upstream-status")
     public ApiResponse<DeepTutorEngineAdapter.UpstreamStatusView> upstreamStatus() {
         AuthUser actor = accessGuard.currentUser();
         accessGuard.requireInstructorOrAdmin(actor);
         return ApiResponse.ok(upstreamAdapter.probeUpstreamStatus());
+    }
+
+    public record CompactSessionRequest(
+            @NotNull(message = "班级ID不能为空") Long classroomId,
+            Long coursewareId,
+            Integer keepRecentTurns) {
     }
 
     public record TutorAskRequest(

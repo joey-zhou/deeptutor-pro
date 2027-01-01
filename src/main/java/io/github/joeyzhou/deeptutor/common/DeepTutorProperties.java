@@ -13,6 +13,7 @@ public class DeepTutorProperties {
     private Voice voice = new Voice();
     private Billing billing = new Billing();
     private Wechat wechat = new Wechat();
+    private Context context = new Context();
     private Demo demo = new Demo();
 
     public Storage getStorage() {
@@ -61,6 +62,14 @@ public class DeepTutorProperties {
 
     public void setWechat(Wechat wechat) {
         this.wechat = wechat;
+    }
+
+    public Context getContext() {
+        return context;
+    }
+
+    public void setContext(Context context) {
+        this.context = context;
     }
 
     public Demo getDemo() {
@@ -437,6 +446,45 @@ public class DeepTutorProperties {
 
         public void setNotifySecret(String notifySecret) {
             this.notifySecret = notifySecret;
+        }
+    }
+
+    public static class Context {
+        private int maxContextTokens = 4096;
+        private int systemPromptReserveTokens = 320;
+        private int keepRecentTurns = 4;
+        private double compactSuggestRatio = 0.75;
+
+        public int getMaxContextTokens() {
+            return maxContextTokens;
+        }
+
+        public void setMaxContextTokens(int maxContextTokens) {
+            this.maxContextTokens = maxContextTokens;
+        }
+
+        public int getSystemPromptReserveTokens() {
+            return systemPromptReserveTokens;
+        }
+
+        public void setSystemPromptReserveTokens(int systemPromptReserveTokens) {
+            this.systemPromptReserveTokens = systemPromptReserveTokens;
+        }
+
+        public int getKeepRecentTurns() {
+            return keepRecentTurns;
+        }
+
+        public void setKeepRecentTurns(int keepRecentTurns) {
+            this.keepRecentTurns = keepRecentTurns;
+        }
+
+        public double getCompactSuggestRatio() {
+            return compactSuggestRatio;
+        }
+
+        public void setCompactSuggestRatio(double compactSuggestRatio) {
+            this.compactSuggestRatio = compactSuggestRatio;
         }
     }
 
